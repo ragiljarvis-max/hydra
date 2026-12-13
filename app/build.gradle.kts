@@ -14,8 +14,8 @@ plugins {
 }
 
 val minSdkVersion = 24
-val appVersionName = "2.5.6"
-val appVersionCode = 81
+val appVersionName = "2.5.7"
+val appVersionCode = 82
 val cargoProfile = (findProperty("CARGO_PROFILE") as String?) ?: run {
     val isRelease = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
     if (isRelease) "release" else "debug"
@@ -62,7 +62,7 @@ fun isOpenSslAvailable(): Boolean {
 
 android {
     val javaVersion = JavaVersion.VERSION_17
-    namespace = "app.slipnet"
+    namespace = "net.hydra.tunnel"
     compileSdk = 36
     compileOptions {
         sourceCompatibility = javaVersion
@@ -81,7 +81,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.slipnet"
+        applicationId = "net.hydra.tunnel"
         minSdk = minSdkVersion
         targetSdk = 35
         versionCode = appVersionCode
@@ -126,7 +126,7 @@ android {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             val abiFilter = output.getFilter("ABI")
             val abi = abiFilter ?: "universal"
-            output.outputFileName = "SlipNet-v${appVersionName}-${flavorName}-${buildType.name}-${abi}.apk"
+            output.outputFileName = "HYDRA-v${appVersionName}-${flavorName}-${buildType.name}-${abi}.apk"
         }
     }
 

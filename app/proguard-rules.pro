@@ -6,15 +6,15 @@
 }
 
 # Keep NativeBridge class and its JNI callback methods
--keep class app.slipnet.data.native.NativeBridge { *; }
--keep class app.slipnet.data.native.NativeCallback { *; }
--keep class app.slipnet.data.native.NativeConfig { *; }
--keep class app.slipnet.data.native.NativeStats { *; }
+-keep class net.hydra.tunnel.data.native.NativeBridge { *; }
+-keep class net.hydra.tunnel.data.native.NativeCallback { *; }
+-keep class net.hydra.tunnel.data.native.NativeConfig { *; }
+-keep class net.hydra.tunnel.data.native.NativeStats { *; }
 
 # Keep SlipstreamBridge and tunnel classes for JNI
--keep class app.slipnet.tunnel.SlipstreamBridge { *; }
--keep class app.slipnet.tunnel.** { *; }
--keepclassmembers class app.slipnet.tunnel.SlipstreamBridge {
+-keep class net.hydra.tunnel.tunnel.SlipstreamBridge { *; }
+-keep class net.hydra.tunnel.tunnel.** { *; }
+-keepclassmembers class net.hydra.tunnel.tunnel.SlipstreamBridge {
     native <methods>;
     private native <methods>;
 }
@@ -27,8 +27,8 @@
 -keep class dagger.hilt.** { *; }
 -keep class javax.inject.** { *; }
 -keep class * extends dagger.hilt.android.lifecycle.HiltViewModel { *; }
--keep class app.slipnet.Hilt_* { *; }
--keep class app.slipnet.*_GeneratedInjector { *; }
+-keep class net.hydra.tunnel.Hilt_* { *; }
+-keep class net.hydra.tunnel.*_GeneratedInjector { *; }
 -keep class dagger.hilt.internal.** { *; }
 -keep class * implements dagger.hilt.internal.GeneratedComponent { *; }
 -keep class * implements dagger.hilt.internal.GeneratedComponentManager { *; }
@@ -58,9 +58,9 @@
 -keep class * implements com.google.gson.JsonDeserializer
 
 # Keep domain models for Gson serialization
--keep class app.slipnet.domain.model.** { *; }
--keep class app.slipnet.data.local.database.** { *; }
--keep class app.slipnet.data.mapper.** { *; }
+-keep class net.hydra.tunnel.domain.model.** { *; }
+-keep class net.hydra.tunnel.data.local.database.** { *; }
+-keep class net.hydra.tunnel.data.mapper.** { *; }
 
 # JSch SSH library
 -keep class com.jcraft.jsch.** { *; }

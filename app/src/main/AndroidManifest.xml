@@ -47,13 +47,13 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SlipNet">
+        android:theme="@style/Theme.HYDRA">
 
         <!-- Main Activity -->
         <activity
             android:name=".presentation.MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.SlipNet">
+            android:theme="@style/Theme.HYDRA">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -62,8 +62,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="slipnet" />
-                <data android:scheme="slipnet-enc" />
+                <data android:scheme="hydra" />
+                <data android:scheme="hydra-enc" />
                 <data android:scheme="vless" />
             </intent-filter>
             <!-- Opens app when user long-presses the Quick Settings tile -->
