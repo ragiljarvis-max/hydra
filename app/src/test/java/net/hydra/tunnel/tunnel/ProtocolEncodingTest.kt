@@ -61,27 +61,17 @@ class ProtocolEncodingTest {
 
     @Test
     fun `trojan header is auth cmd atyp addr port crlf`() {
-        val header = TrojanBridge.buildTrojanHeader("example.com", 443)
         val auth = TrojanBridge.hexSha224("abc")
-        // Compute with the same password to compare byte-for-byte.
+        val header = TrojanBridge.buildTrojanHeader(auth, "example.com", 443)
         val expected = auth + byteArrayOf(0x01, 0x03, 11) +
             "example.com".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x01, 0xBB.toByte(), 0x0D, 0x0A)
-        // buildTrojanHeader used a different password, so just verify the frame shape:
-        assertEquals(auth.size + 1 + 1 + 1 + 11 + 2 + 2, header.size)
-        assertEquals(0x01, header[auth.size].toInt()) // CMD_CONNECT
-        assertEquals(0x03, header[auth.size + 1].toInt()) // ATYP_DOMAIN
-        assertEquals(11, header[auth.size + 2].toInt())
-        assertEquals("example.com", String(header, auth.size + 3, 11, Charsets.US_ASCII))
-        assertEquals(0x01, header[header.size - 4].toInt()) // 443 >> 8
-        assertEquals(0xBB.toByte(), header[header.size - 3]) // 443 & 0xFF
-        assertEquals(0x0D, header[header.size - 2].toInt())
-        assertEquals(0x0A, header[header.size - 1].toInt())
-        assertTrue(expected.isNotEmpty())
+        assertArrayEquals(expected, header)
+        assertEquals(56, auth.size)
     }
 
     @Test
     fun `trojan header encodes IPv4 as four raw octets`() {
-        val header = TrojanBridge.buildTrojanHeader("1.2.3.4", 80)
+        val header = TrojanBridge.buildTrojanHeader(TrojanBridge.hexSha224("abc"), "1.2.3.4", 80)
         val off = 56 // auth length
         assertEquals(0x01, header[off].toInt())
         assertEquals(0x01, header[off + 1].toInt()) // ATYP_IPV4
@@ -95,7 +85,7 @@ class ProtocolEncodingTest {
 
     @Test
     fun `trojan header expands IPv6 to 16 bytes`() {
-        val header = TrojanBridge.buildTrojanHeader("2001:db8::1", 443)
+        val header = TrojanBridge.buildTrojanHeader(TrojanBridge.hexSha224("abc"), "2001:db8::1", 443)
         val off = 56
         assertEquals(0x04, header[off + 1].toInt()) // ATYP_IPV6
         val addr = header.copyOfRange(off + 2, off + 18)
@@ -140,8 +130,9 @@ class ProtocolEncodingTest {
         val requestBodyIv = ByteArray(16) { (it * 3 + 7).toByte() }
         val payload = ByteArray(300) { (it * 5).toByte() }
 
-        // Client side: build header, then frame the payload the way
-        // VmessStream.write does (2-byte big-endian length + CFB'd body).
+        // Client side: build the frame exactly as VmessStream.write does —
+        // chunk() prepends the 2-byte big-endian length, then the whole frame
+        // (length + body) is CFB'd in one pass.
         val header = VmessRequest.Header(
             address = VmessRequest.addressFor("example.com", 443),
             requestBodyKey = requestBodyKey,
@@ -155,9 +146,10 @@ class ProtocolEncodingTest {
         System.arraycopy(payload, 0, frame, 2, payload.size)
         cfb.process(frame, 0, frame.size)
 
-        // Server side: read the length (decrypted), then the body, and check
-        // the plaintext comes back exactly.
-        val serverCfb = VmessCfbStream(requestBodyKey, requestBodyIv)
+        // Server side: read the length, then the body, in two calls. CFB is a
+        // continuous keystream, so the split points of writer and reader need
+        // not match — that is what this test pins down.
+        val serverCfb = VmessCfbStream(requestBodyKey, requestBodyIv, encrypting = false)
         val sizeBytes = frame.copyOfRange(0, 2)
         serverCfb.process(sizeBytes, 0, 2)
         val size = ((sizeBytes[0].toInt() and 0xFF) shl 8) or (sizeBytes[1].toInt() and 0xFF)

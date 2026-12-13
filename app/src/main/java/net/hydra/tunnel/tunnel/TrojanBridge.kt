@@ -313,9 +313,13 @@ object TrojanBridge {
      * The auth field is the **hex string** (56 ASCII bytes), not the raw
      * 28-byte digest — a classic source of silent auth failures.
      */
-    internal fun buildTrojanHeader(host: String, port: Int): ByteArray {
+    internal fun buildTrojanHeader(host: String, port: Int): ByteArray =
+        buildTrojanHeader(authHex, host, port)
+
+    /** Testable form: caller supplies the 56-byte hex auth field directly. */
+    internal fun buildTrojanHeader(auth: ByteArray, host: String, port: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream(80)
-        out.write(authHex)
+        out.write(auth)
         out.write(CMD_CONNECT.toInt())
         val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         when {
@@ -350,7 +354,9 @@ object TrojanBridge {
         digest.update(input, 0, input.size)
         val out = ByteArray(digest.digestSize)
         digest.doFinal(out, 0)
-        return out.joinToString("") { "%02x".format(it) }.toByteArray(Charsets.US_ASCII)
+        // Mask to unsigned: Kotlin's Byte is signed, so "%02x".format(byte)
+        // would render e.g. -1 as "ffffffff" instead of "ff".
+        return out.joinToString("") { "%02x".format(it.toInt() and 0xFF) }.toByteArray(Charsets.US_ASCII)
     }
 
     private fun expandIpv6(addr: String): List<Int> {

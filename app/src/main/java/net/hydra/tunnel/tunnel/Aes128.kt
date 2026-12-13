@@ -109,48 +109,68 @@ internal class Aes128(key: ByteArray) {
     /**
      * Decrypt one block (FIPS-197 §5.3 inverse cipher).
      *
-     * Only needed for tests and for reading anything the peer wrote with the
-     * same key; the AEAD header is decryptable without it (GCM counter mode),
-     * but the VMess auth id needs the raw block inverse to be verifiable.
+     * Implemented on a flat 16-byte, **column-major** state (`st[4*c + r]`),
+     * which is FIPS's own layout. Trying to express InvShiftRows as a bit
+     * rotate on the word-packed representation used by [encryptBlock] is
+     * wrong: rows live across words there, not inside one.
      */
     fun decryptBlock(b: ByteArray, off: Int = 0) {
-        s0 = u32(b, off) xor rk[40]
-        s1 = u32(b, off + 4) xor rk[41]
-        s2 = u32(b, off + 8) xor rk[42]
-        s3 = u32(b, off + 12) xor rk[43]
-        var k = 36
-        while (k >= 0) {
-            val t0 = Td0[s0 ushr 24] xor Td1[s1 ushr 16 and 0xFF] xor Td2[s2 ushr 8 and 0xFF] xor Td3[s3 and 0xFF] xor rk[k]
-            val t1 = Td0[s1 ushr 24] xor Td1[s2 ushr 16 and 0xFF] xor Td2[s3 ushr 8 and 0xFF] xor Td3[s0 and 0xFF] xor rk[k + 1]
-            val t2 = Td0[s2 ushr 24] xor Td1[s3 ushr 16 and 0xFF] xor Td2[s0 ushr 8 and 0xFF] xor Td3[s1 and 0xFF] xor rk[k + 2]
-            val t3 = Td0[s3 ushr 24] xor Td1[s0 ushr 16 and 0xFF] xor Td2[s1 ushr 8 and 0xFF] xor Td3[s2 and 0xFF] xor rk[k + 3]
-            s0 = t0; s1 = t1; s2 = t2; s3 = t3
-            k -= 4
-        }
-        val t0 = ((INV_S_BOX[s0 ushr 24].toInt() shl 24) or
-            (INV_S_BOX[s1 ushr 16 and 0xFF].toInt() shl 16) or
-            (INV_S_BOX[s2 ushr 8 and 0xFF].toInt() shl 8) or
-            INV_S_BOX[s3 and 0xFF].toInt()) xor rk[0]
-        val t1 = ((INV_S_BOX[s1 ushr 24].toInt() shl 24) or
-            (INV_S_BOX[s2 ushr 16 and 0xFF].toInt() shl 16) or
-            (INV_S_BOX[s3 ushr 8 and 0xFF].toInt() shl 8) or
-            INV_S_BOX[s0 and 0xFF].toInt()) xor rk[1]
-        val t2 = ((INV_S_BOX[s2 ushr 24].toInt() shl 24) or
-            (INV_S_BOX[s3 ushr 16 and 0xFF].toInt() shl 16) or
-            (INV_S_BOX[s0 ushr 8 and 0xFF].toInt() shl 8) or
-            INV_S_BOX[s1 and 0xFF].toInt()) xor rk[2]
-        val t3 = ((INV_S_BOX[s3 ushr 24].toInt() shl 24) or
-            (INV_S_BOX[s0 ushr 16 and 0xFF].toInt() shl 16) or
-            (INV_S_BOX[s1 ushr 8 and 0xFF].toInt() shl 8) or
-            INV_S_BOX[s2 and 0xFF].toInt()) xor rk[3]
-        s0 = t0; s1 = t1; s2 = t2; s3 = t3
+        val st = ByteArray(16)
+        System.arraycopy(b, off, st, 0, 16)
 
-        putU32(b, off, s0)
-        putU32(b, off + 4, s1)
-        putU32(b, off + 8, s2)
-        putU32(b, off + 12, s3)
+        addRoundKeyFlat(st, 10)
+
+        for (round in 9 downTo 1) {
+            invShiftRowsFlat(st)
+            invSubBytesFlat(st)
+            addRoundKeyFlat(st, round)
+            invMixColumnsFlat(st)
+        }
+
+        invShiftRowsFlat(st)
+        invSubBytesFlat(st)
+        addRoundKeyFlat(st, 0)
+
+        System.arraycopy(st, 0, b, off, 16)
     }
 
+    /** `st[4*c + r] ^= roundKey[round][4*c + r]`. */
+    private fun addRoundKeyFlat(st: ByteArray, round: Int) {
+        val k = round * 4
+        for (c in 0 until 4) {
+            val w = rk[k + c]
+            for (r in 0 until 4) {
+                st[4 * c + r] = (st[4 * c + r].toInt() xor (w ushr (24 - 8 * r) and 0xFF)).toByte()
+            }
+        }
+    }
+
+    /** Row `r` shifts right by `r` columns. */
+    private fun invShiftRowsFlat(st: ByteArray) {
+        val t = st.copyOf()
+        for (r in 1 until 4) {
+            for (c in 0 until 4) {
+                st[4 * ((c + r) % 4) + r] = t[4 * c + r]
+            }
+        }
+    }
+
+    private fun invSubBytesFlat(st: ByteArray) {
+        for (i in 0 until 16) st[i] = INV_S_BOX[st[i].toInt() and 0xFF].toByte()
+    }
+
+    private fun invMixColumnsFlat(st: ByteArray) {
+        for (c in 0 until 4) {
+            val a0 = st[4 * c].toInt() and 0xFF
+            val a1 = st[4 * c + 1].toInt() and 0xFF
+            val a2 = st[4 * c + 2].toInt() and 0xFF
+            val a3 = st[4 * c + 3].toInt() and 0xFF
+            st[4 * c] = (mul(a0, 14) xor mul(a1, 11) xor mul(a2, 13) xor mul(a3, 9)).toByte()
+            st[4 * c + 1] = (mul(a0, 9) xor mul(a1, 14) xor mul(a2, 11) xor mul(a3, 13)).toByte()
+            st[4 * c + 2] = (mul(a0, 13) xor mul(a1, 9) xor mul(a2, 14) xor mul(a3, 11)).toByte()
+            st[4 * c + 3] = (mul(a0, 11) xor mul(a1, 13) xor mul(a2, 9) xor mul(a3, 14)).toByte()
+        }
+    }
     fun decryptBlock(block: ByteArray): ByteArray = block.copyOf().also { decryptBlock(it, 0) }
 
     // ── Key schedule (FIPS-197 §5.2) ─────────────────────────────────
@@ -218,10 +238,18 @@ internal class Aes128(key: ByteArray) {
         private val Te2 = IntArray(256)
         private val Te3 = IntArray(256)
 
-        private val Td0 = IntArray(256)
-        private val Td1 = IntArray(256)
-        private val Td2 = IntArray(256)
-        private val Td3 = IntArray(256)
+        /** GF(2^8) multiply (`mulinv`-style Russian peasant). */
+        fun mul(a: Int, b: Int): Int {
+            var x = a and 0xFF
+            var y = b and 0xFF
+            var r = 0
+            while (y != 0) {
+                if (y and 1 != 0) r = r xor x
+                x = xtime(x)
+                y = y ushr 1
+            }
+            return r and 0xFF
+        }
 
         /** FIPS-197 §5.3.2 — inverse S-box. */
         val INV_S_BOX = IntArray(256)
@@ -237,22 +265,6 @@ internal class Aes128(key: ByteArray) {
                 Te2[i] = ror(t, 16)
                 Te3[i] = ror(t, 24)
                 INV_S_BOX[s] = i
-            }
-            for (i in 0 until 256) {
-                // Decryption T-table: 0e,09,0d,0b multiplied through GF(2^8).
-                val s = INV_S_BOX[i]
-                val s2 = xtime(s)
-                val s4 = xtime(s2)
-                val s8 = xtime(s4)
-                val s9 = s8 xor s
-                val s11 = s8 xor s2 xor s
-                val s13 = s8 xor s4 xor s
-                val s14 = s8 xor s4 xor s2
-                val t = (s14 shl 24) or (s9 shl 16) or (s13 shl 8) or s11
-                Td0[i] = t
-                Td1[i] = ror(t, 8)
-                Td2[i] = ror(t, 16)
-                Td3[i] = ror(t, 24)
             }
         }
     }

@@ -63,7 +63,7 @@ internal fun readExactly(input: java.io.InputStream, n: Int): ByteArray {
  * feedback register is always the previous *ciphertext* block, so the same
  * routine both encrypts and decrypts.
  */
-internal class VmessCfbStream(key: ByteArray, iv: ByteArray) {
+internal class VmessCfbStream(key: ByteArray, iv: ByteArray, private val encrypting: Boolean = true) {
 
     private val aes = Aes128(key)
 
@@ -82,6 +82,7 @@ internal class VmessCfbStream(key: ByteArray, iv: ByteArray) {
         val end = off + len
         while (i < end) {
             if (ksPos == 16) {
+                // Refill: the keystream block is E(feedback register).
                 val block = fb.copyOf(16)
                 aes.encryptBlock(block, 0)
                 System.arraycopy(block, 0, ks, 0, 16)
@@ -89,11 +90,15 @@ internal class VmessCfbStream(key: ByteArray, iv: ByteArray) {
             }
             val take = minOf(16 - ksPos, end - i)
             for (j in 0 until take) {
-                buf[i + j] = (buf[i + j].toInt() xor ks[ksPos + j].toInt()).toByte()
+                val incoming = buf[i + j]
+                buf[i + j] = (incoming.toInt() xor ks[ksPos + j].toInt()).toByte()
+                // The feedback register always holds the *ciphertext*. When
+                // encrypting, that is what is now in buf; when decrypting, it is
+                // the byte we were given. Copying buf unconditionally is only
+                // correct in the encrypting direction, which is why a two-call
+                // decrypt used to desynchronise at the first block boundary.
+                fb[ksPos + j] = if (encrypting) buf[i + j] else incoming
             }
-            // The bytes just written are the ciphertext in both directions,
-            // so they become the feedback register verbatim.
-            System.arraycopy(buf, i, fb, ksPos, take)
             ksPos += take
             i += take
         }

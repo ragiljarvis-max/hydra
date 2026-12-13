@@ -98,7 +98,7 @@ internal class VmessStream(
         requestCfb = VmessCfbStream(header.requestBodyKey, header.requestBodyIv)
         val respKey = sha256(header.requestBodyKey).copyOf(16)
         val respIv = sha256(header.requestBodyIv).copyOf(16)
-        responseCfb = VmessCfbStream(respKey, respIv)
+        responseCfb = VmessCfbStream(respKey, respIv, encrypting = false)
 
         output.write(sealed)
         if (firstPayload.isNotEmpty()) {
