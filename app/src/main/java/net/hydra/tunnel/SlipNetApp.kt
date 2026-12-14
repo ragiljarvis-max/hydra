@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -33,22 +34,24 @@ class SlipNetApp : Application() {
         } catch (t: Throwable) {
             android.util.Log.e("SlipNetApp", "CrashHandler install failed: ${t.message}")
         }
-        // A SIGSEGV/SIGABRT in the Go (libgojni) or Rust (libslipstream)
-        // tunnel code kills the process before the Java handler above can
-        // run, which is why a DNSTT force close left no crash file at all.
-        // Installing the signal catcher here is the only way to get a report.
-        try {
-            net.hydra.tunnel.util.NativeCrashLogger.install(this)
-            // An earlier run may have died natively; copy that report to
-            // Download/hydra-crash/ so the user can actually find it.
-            net.hydra.tunnel.util.NativeCrashLogger.publishPendingReport(this)
-        } catch (t: Throwable) {
-            android.util.Log.e("SlipNetApp", "NativeCrashLogger install failed: ${t.message}")
-        }
+        // A SIGSEGV/SIGABRT in the Go (libgojni) or Rust (libslipstream) tunnel
+        // code kills the process before the Java handler above can run.
+        //
+        // The class lives in a secondary dex (both this Application and
+        // NativeCrashLogger were in different dex files), and attachBaseContext
+        // runs early enough that resolving it can fail with
+        // NoClassDefFoundError. That error used to be swallowed by
+        // catch (Throwable), so the signal handler silently never installed —
+        // which is exactly "force close, no crash file, empty log". Retry in
+        // onCreate, where every dex is guaranteed to be loaded.
+        installNativeCrashLogger("attachBaseContext")
     }
 
     override fun onCreate() {
         super.onCreate()
+        // Second attempt: all dex files are loaded here, so a failure now is
+        // real (bad ABI, missing library) and gets recorded as such.
+        installNativeCrashLogger("onCreate")
         createNotificationChannels()
         // Asset-decoded examples are read through the app context; Hilt already
         // built the seeder by now, so hand it the context instead of injecting
@@ -56,6 +59,39 @@ class SlipNetApp : Application() {
         exampleProfileSeeder.attach(this)
         appScope.launch { preferencesDataStore.ensureProxyPortInitialized() }
         appScope.launch { exampleProfileSeeder.seedIfMissing() }
+        // Mirror every log line to a daily file when the user has debug logging
+        // on. The in-memory buffer dies with the process, so without this a
+        // native abort leaves nothing to read after the app restarts.
+        appScope.launch {
+            runCatching {
+                if (preferencesDataStore.debugLogging.first()) {
+                    net.hydra.tunnel.util.AppLog.enableFileLogging(java.io.File(filesDir, "logs"))
+                }
+            }
+        }
+    }
+
+    /**
+     * Installs the native signal handler and records whether it worked.
+     *
+     * Idempotent on the native side (re-registering sigaction is harmless), and
+     * the outcome is written to files/crash/handler-status.txt so the debug log
+     * can show "handler active" instead of leaving it to guesswork. Without
+     * that line, "no crash file" cannot be told apart from "handler missing".
+     */
+    private fun installNativeCrashLogger(where: String) {
+        val result = try {
+            net.hydra.tunnel.util.NativeCrashLogger.install(this)
+        } catch (t: Throwable) {
+            android.util.Log.e("SlipNetApp", "NativeCrashLogger($where) threw ${t.javaClass.name}: ${t.message}")
+            false
+        } finally {
+            // Publish a report left by a previous run regardless of the install
+            // result, so a crash recorded before this build still surfaces.
+            runCatching { net.hydra.tunnel.util.NativeCrashLogger.publishPendingReport(this) }
+        }
+        net.hydra.tunnel.util.NativeCrashLogger.recordInstallStatus(this, where, result)
+        android.util.Log.i("SlipNetApp", "NativeCrashLogger install($where) = $result")
     }
 
     private fun createNotificationChannels() {

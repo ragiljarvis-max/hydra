@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -123,6 +124,26 @@ fun DebugLogSheet(onDismiss: () -> Unit) {
                         Icon(
                             Icons.Default.Save,
                             contentDescription = "Save logs to .txt",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = {
+                        // Third way to get the text out: share sheet, so it can
+                        // go straight into a chat app without touching the file
+                        // system or the clipboard.
+                        val text = lines.joinToString("\n") { it.raw }
+                        runCatching {
+                            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "HYDRA log")
+                                putExtra(android.content.Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(intent, "Share log"))
+                        }
+                    }) {
+                        Icon(
+                            Icons.Default.Share,
+                            contentDescription = "Share logs",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

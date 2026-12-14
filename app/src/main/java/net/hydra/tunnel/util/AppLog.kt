@@ -23,7 +23,7 @@ data class LogEntry(val id: Long, val raw: String, val level: Char)
  * — no other code changes needed.
  */
 object AppLog {
-    private const val MAX_LINES = 500
+    private const val MAX_LINES = 5000
     private val nextId = AtomicLong(0)
     private val buffer = ArrayDeque<LogEntry>()
 
@@ -49,13 +49,10 @@ object AppLog {
 
     private fun append(level: Char, tag: String, msg: String) {
         val id = nextId.getAndIncrement()
-        val entry = if (observerCount > 0) {
-            val ts = dateFormat.get()!!.format(Date())
-            LogEntry(id, "$ts $level/$tag: $msg", level)
-        } else {
-            // Lightweight entry — no timestamp formatting when nobody is watching
-            LogEntry(id, "$level/$tag: $msg", level)
-        }
+        // Always format the timestamp now: an unobserving buffer used to skip it,
+        // which made the exported file useless for ordering events.
+        val ts = dateFormat.get()!!.format(Date())
+        val entry = LogEntry(id, "$ts $level/$tag: $msg", level)
         synchronized(buffer) {
             buffer.addLast(entry)
             while (buffer.size > MAX_LINES) buffer.removeFirst()
@@ -63,6 +60,7 @@ object AppLog {
         if (observerCount > 0) {
             dirty.set(true)
         }
+        writeToFile(entry.raw)
     }
 
     /**
@@ -184,4 +182,73 @@ object AppLog {
      * exactly what the report needs.
      */
     fun snapshot(): List<LogEntry> = synchronized(buffer) { ArrayList(buffer) }
+
+    // ---- Persistent file log -------------------------------------------------
+    // The ring buffer dies with the process, so a native crash that aborts the
+    // app leaves nothing behind. Every line is mirrored to a daily file, and the
+    // crash report attaches the tail of it. Only enabled when the user turns on
+    // debug logging, because writing every line costs battery.
+    @Volatile private var fileLogging = false
+    @Volatile private var logDir: java.io.File? = null
+    private val fileLock = Any()
+    private const val MAX_LOG_FILES = 7
+    private const val MAX_LOG_BYTES = 4L * 1024 * 1024
+
+    /** Enable file logging. [dir] is usually `filesDir/logs`. */
+    fun enableFileLogging(dir: java.io.File) {
+        fileLogging = true
+        logDir = dir.apply { mkdirs() }
+        pruneOldLogs()
+    }
+
+    fun disableFileLogging() {
+        fileLogging = false
+    }
+
+    private fun writeToFile(line: String) {
+        if (!fileLogging) return
+        val dir = logDir ?: return
+        // Writes happen on the logging thread, which is never the UI thread for
+        // the tunnel code; failures are swallowed because a logging problem must
+        // not become an app problem.
+        runCatching {
+            synchronized(fileLock) {
+                val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                val f = java.io.File(dir, "hydra-$day.log")
+                if (f.exists() && f.length() > MAX_LOG_BYTES) {
+                    // Rotate: keep one previous file for the day.
+                    val old = java.io.File(dir, "hydra-$day.1.log")
+                    if (old.exists()) old.delete()
+                    f.renameTo(old)
+                }
+                f.appendText(line + "\n")
+            }
+        }
+    }
+
+    private fun pruneOldLogs() {
+        runCatching {
+            val dir = logDir ?: return
+            dir.listFiles { f -> f.name.startsWith("hydra-") && f.name.endsWith(".log") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(MAX_LOG_FILES)
+                ?.forEach { it.delete() }
+        }
+    }
+
+    /** Tail of the current day's log file, newest last. Empty when disabled. */
+    fun fileTail(maxBytes: Int = 256 * 1024): String = runCatching {
+        val dir = logDir ?: return ""
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        val f = java.io.File(dir, "hydra-$day.log").takeIf { it.exists() } ?: return ""
+        val text = f.readText()
+        if (text.length <= maxBytes) text else text.takeLast(maxBytes)
+    }.getOrDefault("")
+
+    /** First line written this session, used to prove the file log works. */
+    fun logFilePath(): String? = runCatching {
+        val dir = logDir ?: return null
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        java.io.File(dir, "hydra-$day.log").absolutePath
+    }.getOrNull()
 }

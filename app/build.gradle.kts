@@ -13,8 +13,8 @@ plugins {
 }
 
 val minSdkVersion = 24
-val appVersionName = "2.6.1"
-val appVersionCode = 86
+val appVersionName = "2.6.2"
+val appVersionCode = 87
 // Signing configuration
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()
@@ -75,6 +75,18 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // The crash handlers must be resolvable from attachBaseContext, which
+        // runs before secondary dex files are guaranteed to be loaded. Without
+        // this a NoClassDefFoundError inside the handler install is swallowed,
+        // the signal handler never registers, and a native crash leaves no
+        // file at all — the reported symptom.
+        multiDexEnabled = true
+        // Force the handler classes into the main dex. multiDexEnabled alone
+        // only enables the split; it does not choose what lands in the primary
+        // dex, and a plain grep of the APK showed NativeCrashLogger sitting in
+        // classes14.dex while SlipNetApp was in classes3.dex — exactly the
+        // ordering that makes attachBaseContext fail.
+        multiDexKeepProguard = file("multidex-keep.pro")
     }
 
     flavorDimensions += "edition"

@@ -37,7 +37,8 @@ object NativeCrashLogger {
     @Volatile private var loaded = false
 
     /** Writes to files/crash/native-crash.txt and the external crash dir. */
-    fun install(context: Context) {
+    fun install(context: Context): Boolean {
+        if (loaded) return true
         val privatePath = File(File(context.filesDir, "crash"), "native-crash.txt")
             .apply { parentFile?.mkdirs() }
             .absolutePath
@@ -53,10 +54,44 @@ object NativeCrashLogger {
             Log.i(TAG, "Native crash handler installed")
             true
         }.getOrElse { t ->
-            Log.w(TAG, "Native crash handler unavailable: ${t.message}")
+            // Common causes, all of which used to be invisible: the class was
+            // resolved from a dex that was not loaded yet, or the device ABI has
+            // no libhydra-crash.so.
+            Log.w(TAG, "Native crash handler unavailable: ${t.javaClass.name}: ${t.message}")
             false
         }
+        return loaded
     }
+
+    /**
+     * Records whether the handler installed, where, and why not.
+     *
+     * "No crash file appeared" is ambiguous on its own: it can mean the process
+     * died before reaching the handler, or that the handler was never installed.
+     * This line is what separates the two, and it is the first thing the debug
+     * log screen shows.
+     */
+    fun recordInstallStatus(context: Context, where: String, ok: Boolean, detail: String? = null) {
+        runCatching {
+            val f = File(File(context.filesDir, "crash"), "handler-status.txt")
+            f.parentFile?.mkdirs()
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+            val line = buildString {
+                append("$stamp  $where  installed=$ok")
+                append("  abi=${Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}")
+                append("  sdk=${Build.VERSION.SDK_INT}")
+                if (detail != null) append("  detail=$detail")
+                appendLine()
+            }
+            f.appendText(line)
+        }
+    }
+
+    /** Last recorded install status, for the debug log screen. */
+    fun readInstallStatus(context: Context): String? = runCatching {
+        File(File(context.filesDir, "crash"), "handler-status.txt")
+            .takeIf { it.exists() }?.readText()
+    }.getOrNull()
 
     /** True when a native crash was recorded by a previous run. */
     fun hasReport(context: Context): Boolean = reportFile(context)?.exists() == true
@@ -78,7 +113,7 @@ object NativeCrashLogger {
      * "the crashlog never appeared".
      */
     fun publishPendingReport(context: Context) {
-        val text = readReport(context)?.takeIf { it.isNotBlank() } ?: return
+        val text = readAnyReport(context)?.takeIf { it.isNotBlank() } ?: return
         if (text == lastPublished(context)) return
         runCatching {
             val name = "hydra-native-crash-${stamp()}.txt"
@@ -157,6 +192,24 @@ object NativeCrashLogger {
     private fun reportFile(context: Context): File? = runCatching {
         File(File(context.filesDir, "crash"), "native-crash.txt")
     }.getOrNull()
+
+    /** External copy, written by the same handler as a second target. */
+    private fun externalReportFile(context: Context): File? = runCatching {
+        context.getExternalFilesDir(null)?.let { File(File(it, "crash"), "native-crash.txt") }
+    }.getOrNull()
+
+    /**
+     * Reads whichever report exists. The private file is preferred, but a
+     * device that cleaned `filesDir` while the external copy survived should
+     * still produce a report.
+     */
+    fun readAnyReport(context: Context): String? {
+        val primary = readReport(context)?.takeIf { it.isNotBlank() }
+        if (primary != null) return primary
+        return runCatching {
+            externalReportFile(context)?.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
 
     private external fun install(privatePath: String, externalPath: String)
 }
