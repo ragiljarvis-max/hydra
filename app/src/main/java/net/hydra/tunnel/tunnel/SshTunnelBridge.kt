@@ -156,12 +156,11 @@ object SshTunnelBridge {
         sshKeyPassphrase: String = "",
         remoteDnsHost: String = "8.8.8.8",
         remoteDnsFallback: String = "1.1.1.1",
-        naiveMode: Boolean = false
     ): Result<Unit> = defaultInstance.startOverSocks5Proxy(
         sshHost, sshPort, sshUsername, sshPassword,
         proxyHost, proxyPort, socksUsername, socksPassword,
         listenPort, listenHost, blockDirectDns, sshAuthType, sshPrivateKey, sshKeyPassphrase,
-        remoteDnsHost, remoteDnsFallback, naiveMode
+        remoteDnsHost, remoteDnsFallback
     )
 
     fun stop() = defaultInstance.stop()

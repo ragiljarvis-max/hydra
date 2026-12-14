@@ -6,7 +6,6 @@ import net.hydra.tunnel.domain.model.DnsResolver
 import net.hydra.tunnel.domain.model.DnsTransport
 import net.hydra.tunnel.domain.model.ResolverMode
 import net.hydra.tunnel.domain.model.ServerProfile
-import net.hydra.tunnel.domain.model.SoarConfig
 import net.hydra.tunnel.domain.model.SshAuthType
 import net.hydra.tunnel.domain.model.TunnelType
 import net.hydra.tunnel.util.BundleCrypto
@@ -98,29 +97,19 @@ class ConfigImporter @Inject constructor() {
         private const val SCHEME = "hydra://"
         private const val ENCRYPTED_SCHEME = "hydra-enc://"
         private const val BUNDLE_ENCRYPTED_SCHEME = "hydra-bundle-enc://"
-        private const val MODE_SLIPSTREAM = "ss"
-        private const val MODE_SLIPSTREAM_SSH = "slipstream_ssh"
         private const val MODE_DNSTT = "dnstt"
         private const val MODE_DNSTT_SSH = "dnstt_ssh"
         private const val MODE_NOIZDNS = "sayedns"
         private const val MODE_NOIZDNS_SSH = "sayedns_ssh"
         private const val MODE_SSH = "ssh"
         private const val MODE_DOH = "doh"
-        private const val MODE_SNOWFLAKE = "snowflake"
-        private const val MODE_NAIVE_SSH = "naive_ssh"
-        private const val MODE_NAIVE = "naive"
         private const val MODE_SOCKS5 = "socks5"
-        private const val MODE_VAYDNS = "vaydns"
-        private const val MODE_VAYDNS_SSH = "vaydns_ssh"
         private const val MODE_VLESS = "vless"
         private const val MODE_VMESS = "vmess"
         private const val MODE_TROJAN = "trojan"
-        private const val MODE_SOAR = "soar"
-        private const val MODE_SOAR_SSH = "soar_ssh"
         private const val FIELD_DELIMITER = "|"
         private const val RESOLVER_DELIMITER = ","
         private const val RESOLVER_PART_DELIMITER = ":"
-        private const val V1_FIELD_COUNT = 11
         private const val V2_FIELD_COUNT = 14
         private const val V3_FIELD_COUNT = 17
         private const val V4_FIELD_COUNT = 18
@@ -311,7 +300,7 @@ class ConfigImporter @Inject constructor() {
 
         val version = fields[0]
         return when (version) {
-            "1" -> parseProfileV1(fields, lineNum)
+            "1" -> ProfileParseResult.Warning("v1 profiles use the removed Slipstream tunnel type, skipping")
             "2" -> parseProfileV2(fields, lineNum)
             "3" -> parseProfileV3(fields, lineNum)
             "4" -> parseProfileV4(fields, lineNum)
@@ -355,64 +344,6 @@ class ConfigImporter @Inject constructor() {
         }
     }
 
-    private fun parseProfileV1(fields: List<String>, lineNum: Int): ProfileParseResult {
-        if (fields.size < V1_FIELD_COUNT) {
-            return ProfileParseResult.Error("Line $lineNum: Invalid v1 format (expected $V1_FIELD_COUNT fields, got ${fields.size})")
-        }
-
-        val mode = fields[1]
-        if (mode != MODE_SLIPSTREAM) {
-            return ProfileParseResult.Warning("Line $lineNum: Unsupported mode '$mode', skipping")
-        }
-
-        val name = fields[2]
-        val domain = fields[3]
-        val resolversStr = fields[4]
-        val authMode = fields[5] == "1"
-        val keepAlive = fields[6].toIntOrNull() ?: 5000
-        val cc = fields[7]
-        val port = fields[8].toIntOrNull() ?: 1080
-        val host = fields[9]
-        val gso = fields[10] == "1"
-
-        if (name.isBlank()) {
-            return ProfileParseResult.Error("Line $lineNum: Profile name is required")
-        }
-        if (domain.isBlank()) {
-            return ProfileParseResult.Error("Line $lineNum: Domain is required")
-        }
-
-        val resolvers = parseResolvers(resolversStr)
-        if (resolvers.isEmpty()) {
-            return ProfileParseResult.Error("Line $lineNum: At least one resolver is required")
-        }
-
-        if (port !in 1..65535) {
-            return ProfileParseResult.Error("Line $lineNum: Invalid port $port")
-        }
-
-        // V1 profiles are always Slipstream
-        val profile = ServerProfile(
-            id = 0,
-            name = name,
-            domain = domain,
-            resolvers = resolvers,
-            authoritativeMode = authMode,
-            keepAliveInterval = keepAlive,
-            congestionControl = CongestionControl.fromValue(cc),
-            tcpListenPort = port,
-            tcpListenHost = host,
-            gsoEnabled = gso,
-            isActive = false,
-            tunnelType = TunnelType.SLIPSTREAM,
-            dnsttPublicKey = "",
-            socksUsername = null,
-            socksPassword = null
-        )
-
-        return ProfileParseResult.Success(profile)
-    }
-
     private fun parseProfileV2(fields: List<String>, lineNum: Int): ProfileParseResult {
         if (fields.size < V2_FIELD_COUNT) {
             return ProfileParseResult.Error("Line $lineNum: Invalid v2 format (expected $V2_FIELD_COUNT fields, got ${fields.size})")
@@ -420,22 +351,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -512,22 +434,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -609,22 +522,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -709,22 +613,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -821,22 +716,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -892,7 +778,7 @@ class ConfigImporter @Inject constructor() {
         }
 
         // For SSH tunnel types, validate SSH credentials
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -933,22 +819,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1000,7 +877,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -1041,22 +918,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1088,12 +956,12 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
         val resolvers = parseResolvers(resolversStr)
-        if (resolvers.isEmpty() && tunnelType != TunnelType.SSH && tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && tunnelType != TunnelType.SOCKS5 && tunnelType != TunnelType.VLESS &&
+        if (resolvers.isEmpty() && tunnelType != TunnelType.SSH && tunnelType != TunnelType.DOH && tunnelType != TunnelType.SOCKS5 && tunnelType != TunnelType.VLESS &&
             tunnelType != TunnelType.VMESS && tunnelType != TunnelType.TROJAN) {
             return ProfileParseResult.Error("Line $lineNum: At least one resolver is required")
         }
@@ -1109,7 +977,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -1160,22 +1028,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1208,14 +1067,14 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
         val resolvers = parseResolvers(resolversStr)
         val isDnsttBased = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
         val skipResolvers = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DOH ||
-                tunnelType == TunnelType.SNOWFLAKE || tunnelType == TunnelType.SOCKS5 ||
+                tunnelType == TunnelType.SOCKS5 ||
                 tunnelType == TunnelType.VLESS || tunnelType == TunnelType.VMESS || tunnelType == TunnelType.TROJAN ||
                 (isDnsttBased && dnsTransport == DnsTransport.DOH)
         if (resolvers.isEmpty() && !skipResolvers) {
@@ -1233,7 +1092,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -1300,22 +1159,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1355,14 +1205,14 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
         val resolvers = parseResolvers(resolversStr)
         val isDnsttBased = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
         val skipResolvers = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DOH ||
-                tunnelType == TunnelType.SNOWFLAKE || tunnelType == TunnelType.SOCKS5 ||
+                tunnelType == TunnelType.SOCKS5 ||
                 tunnelType == TunnelType.VLESS || tunnelType == TunnelType.VMESS || tunnelType == TunnelType.TROJAN ||
                 (isDnsttBased && dnsTransport == DnsTransport.DOH)
         if (resolvers.isEmpty() && !skipResolvers) {
@@ -1380,7 +1230,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -1442,22 +1292,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1502,14 +1343,14 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
         val resolvers = parseResolvers(resolversStr)
         val isDnsttBased = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
         val skipResolvers = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DOH ||
-                tunnelType == TunnelType.SNOWFLAKE || tunnelType == TunnelType.SOCKS5 ||
+                tunnelType == TunnelType.SOCKS5 ||
                 tunnelType == TunnelType.VLESS || tunnelType == TunnelType.VMESS || tunnelType == TunnelType.TROJAN ||
                 (isDnsttBased && dnsTransport == DnsTransport.DOH)
         if (resolvers.isEmpty() && !skipResolvers) {
@@ -1527,7 +1368,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -1591,22 +1432,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1652,14 +1484,14 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
         val resolvers = parseResolvers(resolversStr)
         val isDnsttBased = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
         val skipResolvers = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DOH ||
-                tunnelType == TunnelType.SNOWFLAKE || tunnelType == TunnelType.SOCKS5 ||
+                tunnelType == TunnelType.SOCKS5 ||
                 tunnelType == TunnelType.VLESS || tunnelType == TunnelType.VMESS || tunnelType == TunnelType.TROJAN ||
                 (isDnsttBased && dnsTransport == DnsTransport.DOH)
         if (resolvers.isEmpty() && !skipResolvers) {
@@ -1677,7 +1509,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -1741,22 +1573,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1798,25 +1621,19 @@ class ConfigImporter @Inject constructor() {
         val dnsttAuthoritative = fields[27] == "1"
 
         // v14 new fields: NaiveProxy
-        val naivePort = fields[28].toIntOrNull() ?: 443
-        val naiveUsername = fields[29]
-        val naivePassword = try {
-            String(Base64.decode(fields[30], Base64.NO_WRAP), Charsets.UTF_8)
-        } catch (_: Exception) { "" }
         // fields[31] was naiveSni (removed) — ignored if present
 
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
         val resolvers = parseResolvers(resolversStr)
         val isDnsttBased = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
         val skipResolvers = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DOH ||
-                tunnelType == TunnelType.SNOWFLAKE || tunnelType == TunnelType.SOCKS5 ||
-                tunnelType == TunnelType.NAIVE_SSH || tunnelType == TunnelType.NAIVE ||
+                tunnelType == TunnelType.SOCKS5 ||
                 tunnelType == TunnelType.VLESS || tunnelType == TunnelType.VMESS || tunnelType == TunnelType.TROJAN ||
                 (isDnsttBased && dnsTransport == DnsTransport.DOH)
         if (resolvers.isEmpty() && !skipResolvers) {
@@ -1834,7 +1651,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -1856,15 +1673,6 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        // NaiveProxy validation
-        if (tunnelType == TunnelType.NAIVE_SSH || tunnelType == TunnelType.NAIVE) {
-            if (naiveUsername.isBlank()) {
-                return ProfileParseResult.Error("Line $lineNum: NaiveProxy profiles require proxy username")
-            }
-            if (naivePassword.isBlank()) {
-                return ProfileParseResult.Error("Line $lineNum: NaiveProxy profiles require proxy password")
-            }
-        }
 
         val profile = ServerProfile(
             id = 0,
@@ -1893,9 +1701,6 @@ class ConfigImporter @Inject constructor() {
             sshKeyPassphrase = sshKeyPassphrase,
             torBridgeLines = torBridgeLines,
             dnsttAuthoritative = dnsttAuthoritative,
-            naivePort = naivePort,
-            naiveUsername = naiveUsername,
-            naivePassword = naivePassword
         )
 
         return ProfileParseResult.Success(profile)
@@ -1908,22 +1713,13 @@ class ConfigImporter @Inject constructor() {
 
         val tunnelTypeStr = fields[1]
         val tunnelType = when (tunnelTypeStr) {
-            MODE_SLIPSTREAM -> TunnelType.SLIPSTREAM
-            MODE_SLIPSTREAM_SSH -> TunnelType.SLIPSTREAM_SSH
             MODE_DNSTT -> TunnelType.DNSTT
             MODE_DNSTT_SSH -> TunnelType.DNSTT_SSH
             MODE_NOIZDNS -> TunnelType.NOIZDNS
             MODE_NOIZDNS_SSH -> TunnelType.NOIZDNS_SSH
             MODE_SSH -> TunnelType.SSH
             MODE_DOH -> TunnelType.DOH
-            MODE_SNOWFLAKE -> TunnelType.SNOWFLAKE
-            MODE_NAIVE_SSH -> TunnelType.NAIVE_SSH
-            MODE_NAIVE -> TunnelType.NAIVE
             MODE_SOCKS5 -> TunnelType.SOCKS5
-            MODE_VAYDNS -> TunnelType.VAYDNS
-            MODE_VAYDNS_SSH -> TunnelType.VAYDNS_SSH
-            MODE_SOAR -> TunnelType.SOAR
-            MODE_SOAR_SSH -> TunnelType.SOAR_SSH
             MODE_VLESS -> TunnelType.VLESS
             MODE_VMESS -> TunnelType.VMESS
             MODE_TROJAN -> TunnelType.TROJAN
@@ -1963,11 +1759,6 @@ class ConfigImporter @Inject constructor() {
             String(Base64.decode(fields[26], Base64.NO_WRAP), Charsets.UTF_8)
         } catch (_: Exception) { "" }
         val dnsttAuthoritative = fields[27] == "1"
-        val naivePort = fields[28].toIntOrNull() ?: 443
-        val naiveUsername = fields[29]
-        val naivePassword = try {
-            String(Base64.decode(fields[30], Base64.NO_WRAP), Charsets.UTF_8)
-        } catch (_: Exception) { "" }
 
         // v15 new fields: locked profile
         val isLocked = fields[31] == "1"
@@ -1976,18 +1767,15 @@ class ConfigImporter @Inject constructor() {
         if (name.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Profile name is required")
         }
-        if (tunnelType != TunnelType.DOH && tunnelType != TunnelType.SNOWFLAKE && domain.isBlank()) {
+        if (tunnelType != TunnelType.DOH && domain.isBlank()) {
             return ProfileParseResult.Error("Line $lineNum: Domain is required")
         }
 
         val resolvers = parseResolvers(resolversStr)
         val isDnsttBased = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
         val skipResolvers = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DOH ||
-                tunnelType == TunnelType.SNOWFLAKE || tunnelType == TunnelType.SOCKS5 ||
-                tunnelType == TunnelType.NAIVE_SSH || tunnelType == TunnelType.NAIVE ||
+                tunnelType == TunnelType.SOCKS5 ||
                 tunnelType == TunnelType.VLESS || tunnelType == TunnelType.VMESS || tunnelType == TunnelType.TROJAN ||
-                // Soar may run on discovered resolvers alone; parseProfileV29 checks it
-                tunnelType == TunnelType.SOAR || tunnelType == TunnelType.SOAR_SSH ||
                 (isDnsttBased && dnsTransport == DnsTransport.DOH)
         if (resolvers.isEmpty() && !skipResolvers) {
             return ProfileParseResult.Error("Line $lineNum: At least one resolver is required")
@@ -2004,7 +1792,7 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.SSH || tunnelType == TunnelType.NAIVE_SSH || tunnelType == TunnelType.SOAR_SSH) {
+        if (tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.SSH) {
             if (sshUsername.isBlank()) {
                 return ProfileParseResult.Error("Line $lineNum: ${tunnelType.displayName} profiles require SSH username")
             }
@@ -2026,14 +1814,6 @@ class ConfigImporter @Inject constructor() {
             }
         }
 
-        if (tunnelType == TunnelType.NAIVE_SSH || tunnelType == TunnelType.NAIVE) {
-            if (naiveUsername.isBlank()) {
-                return ProfileParseResult.Error("Line $lineNum: NaiveProxy profiles require proxy username")
-            }
-            if (naivePassword.isBlank()) {
-                return ProfileParseResult.Error("Line $lineNum: NaiveProxy profiles require proxy password")
-            }
-        }
 
         val profile = ServerProfile(
             id = 0,
@@ -2062,9 +1842,6 @@ class ConfigImporter @Inject constructor() {
             sshKeyPassphrase = sshKeyPassphrase,
             torBridgeLines = torBridgeLines,
             dnsttAuthoritative = dnsttAuthoritative,
-            naivePort = naivePort,
-            naiveUsername = naiveUsername,
-            naivePassword = naivePassword,
             isLocked = isLocked,
             lockPasswordHash = lockPasswordHash
         )
@@ -2762,64 +2539,14 @@ class ConfigImporter @Inject constructor() {
         }
     }
 
-    // v29 adds the Soar tunnel: resolver discovery (position 79), discovery
-    // country (80) and TCP/53 mode (81).
-    private fun parseProfileV29(fields: List<String>, lineNum: Int): ProfileParseResult {
-        val baseResult = parseProfileV28(fields, lineNum)
-        if (baseResult !is ProfileParseResult.Success) return baseResult
+    // Positions 79-81 belonged to a removed tunnel type. They are still read
+    // past, so an older export still parses, but nothing is applied from them.
+    private fun parseProfileV29(fields: List<String>, lineNum: Int): ProfileParseResult =
+        parseProfileV28(fields, lineNum)
 
-        val soarDiscovery = if (fields.size > 79) fields[79] == "1" else false
-        val soarCountry = if (fields.size > 80) SoarConfig.normalizeCountry(fields[80]) else ""
-        val soarTcpMode = if (fields.size > 81) SoarConfig.normalizeTcpMode(fields[81]) else SoarConfig.TCP_AUTO
-        val profile = baseResult.profile.copy(
-            soarDiscovery = soarDiscovery,
-            soarCountry = soarCountry,
-            soarTcpMode = soarTcpMode
-        )
-
-        if (profile.tunnelType == TunnelType.SOAR || profile.tunnelType == TunnelType.SOAR_SSH) {
-            SoarConfig.validatePublicKey(profile.dnsttPublicKey)?.let {
-                return ProfileParseResult.Error("Line $lineNum: $it")
-            }
-            // Hidden resolvers are already in profile.resolvers (parseProfileV17)
-            if (profile.resolvers.isEmpty() && !soarDiscovery) {
-                return ProfileParseResult.Error("Line $lineNum: Soar profiles need a resolver or resolver discovery")
-            }
-        }
-        return ProfileParseResult.Success(profile)
-    }
-
-    // v30 adds the Soar discovery list (position 82: "soar", "app" or "custom")
-    // and the custom list (83).
-    private fun parseProfileV30(fields: List<String>, lineNum: Int): ProfileParseResult {
-        val baseResult = parseProfileV29(fields, lineNum)
-        if (baseResult !is ProfileParseResult.Success) return baseResult
-
-        val isSoar = baseResult.profile.tunnelType == TunnelType.SOAR ||
-            baseResult.profile.tunnelType == TunnelType.SOAR_SSH
-        val discoveryList = if (isSoar && fields.size > 82) {
-            SoarConfig.normalizeDiscoveryList(fields[82])
-        } else SoarConfig.LIST_SOAR
-        // Like the editor, keep the custom list only while it's the selected list
-        val discoveryCustom = if (discoveryList == SoarConfig.LIST_CUSTOM && fields.size > 83) {
-            SoarConfig.normalizeCandidates(fields[83])
-        } else ""
-
-        // Stored even with discovery off, so check it then too (empty is fine then)
-        if (discoveryList == SoarConfig.LIST_CUSTOM &&
-            (baseResult.profile.soarDiscovery || discoveryCustom.isNotEmpty())
-        ) {
-            SoarConfig.validateCandidates(discoveryCustom)?.let {
-                return ProfileParseResult.Error("Line $lineNum: $it")
-            }
-        }
-        return ProfileParseResult.Success(
-            baseResult.profile.copy(
-                soarDiscoveryList = discoveryList,
-                soarDiscoveryCustom = discoveryCustom
-            )
-        )
-    }
+    // Positions 82-83 belonged to the same removed type; read past, not applied.
+    private fun parseProfileV30(fields: List<String>, lineNum: Int): ProfileParseResult =
+        parseProfileV29(fields, lineNum)
 
     // v31 adds the VLESS Reality parameter set (84–87), VMess (88–93) and
     // Trojan (94–98).

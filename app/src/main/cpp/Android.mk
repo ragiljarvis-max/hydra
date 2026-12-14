@@ -32,3 +32,21 @@ LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
 LOCAL_LDFLAGS += -Wl,--gc-sections -s
 
 include $(BUILD_SHARED_LIBRARY)
+
+# Build the native crash logger.
+# Separate module with its own STL: the rest of the JNI code is C and builds
+# with APP_STL := none, but this file needs a C++ compiler for the ucontext
+# handling. c++_static keeps it self-contained on Android.
+LOCAL_PATH := $(MY_LOCAL_PATH)
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := hydra-crash
+LOCAL_CXX_STL := c++_static
+LOCAL_SRC_FILES := native_crash_logger.cpp
+LOCAL_CPPFLAGS := -std=c++17 -fno-exceptions -fno-rtti
+LOCAL_LDLIBS := -llog
+LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384
+LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
+LOCAL_LDFLAGS += -Wl,--gc-sections -s
+
+include $(BUILD_SHARED_LIBRARY)

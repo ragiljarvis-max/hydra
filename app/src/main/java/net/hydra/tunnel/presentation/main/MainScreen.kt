@@ -141,7 +141,6 @@ import net.hydra.tunnel.domain.model.TrafficStats
 import net.hydra.tunnel.presentation.common.components.AboutDialogContent
 import net.hydra.tunnel.presentation.common.components.ProfileListItem
 import net.hydra.tunnel.presentation.common.components.QrCodeDialog
-import net.hydra.tunnel.presentation.common.icons.TorIcon
 import net.hydra.tunnel.presentation.common.icons.VlessIcon
 import net.hydra.tunnel.presentation.home.DebugLogSheet
 import net.hydra.tunnel.presentation.scanner.QrScannerActivity
@@ -328,9 +327,6 @@ fun MainScreen(
 
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues()
 
-    val showTorProgressFab = uiState.connectionState is ConnectionState.Connecting &&
-            uiState.snowflakeBootstrapProgress in 0..99
-
     val sleepTimerActive = uiState.connectionState is ConnectionState.Connected &&
             uiState.sleepTimerRemainingSeconds > 0
 
@@ -343,7 +339,6 @@ fun MainScreen(
             uiState.connectionState is ConnectionState.Connected && sleepTimerActive -> 52.dp
             uiState.connectionState is ConnectionState.Connected && dnsWarningActive -> 48.dp
             uiState.connectionState is ConnectionState.Connected -> 28.dp
-            showTorProgressFab -> 30.dp
             else -> 0.dp
         },
         animationSpec = tween(300),
@@ -580,7 +575,6 @@ fun MainScreen(
                 ConnectFab(
                     connectionState = uiState.connectionState,
                     hasProfile = uiState.activeProfile != null || uiState.activeChain != null || uiState.profiles.isNotEmpty(),
-                    snowflakeBootstrapProgress = uiState.snowflakeBootstrapProgress,
                     onToggleConnection = { requestConnectOrToggle() },
                     modifier = Modifier.padding(
                         bottom = 24.dp + navBarPadding.calculateBottomPadding() + fabExtraPadding,
@@ -824,7 +818,6 @@ fun MainScreen(
                 activeProfile = uiState.activeProfile,
                 activeChain = uiState.activeChain,
                 isProxyOnly = uiState.proxyOnlyMode,
-                snowflakeBootstrapProgress = uiState.snowflakeBootstrapProgress,
                 uploadSpeed = uiState.uploadSpeed,
                 downloadSpeed = uiState.downloadSpeed,
                 totalUpload = uiState.trafficStats.bytesSent,
@@ -877,24 +870,6 @@ fun MainScreen(
                             onClick = {
                                 showAddMenu = false
                                 onNavigateToAddProfile(TunnelType.NOIZDNS.value)
-                            }
-                        )
-                        AddMenuGridItem(
-                            modifier = tileMod,
-                            icon = Icons.Default.Air,
-                            title = "VayDNS",
-                            onClick = {
-                                showAddMenu = false
-                                onNavigateToAddProfile(TunnelType.VAYDNS.value)
-                            }
-                        )
-                        AddMenuGridItem(
-                            modifier = tileMod,
-                            icon = Icons.Default.FlightTakeoff,
-                            title = "Soar",
-                            onClick = {
-                                showAddMenu = false
-                                onNavigateToAddProfile(TunnelType.SOAR.value)
                             }
                         )
                         AddMenuGridItem(
@@ -960,28 +935,6 @@ fun MainScreen(
                                 onNavigateToAddProfile("trojan")
                             }
                         )
-                        if (BuildConfig.INCLUDE_NAIVE) {
-                            AddMenuGridItem(
-                                modifier = tileMod,
-                                icon = Icons.Default.Shield,
-                                title = "NaiveProxy",
-                                onClick = {
-                                    showAddMenu = false
-                                    onNavigateToAddProfile("naive")
-                                }
-                            )
-                        }
-                        if (BuildConfig.INCLUDE_TOR) {
-                            AddMenuGridItem(
-                                modifier = tileMod,
-                                icon = TorIcon,
-                                title = "Tor",
-                                onClick = {
-                                    showAddMenu = false
-                                    onNavigateToAddProfile("snowflake")
-                                }
-                            )
-                        }
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     AddMenuOption(
@@ -1270,9 +1223,7 @@ fun MainScreen(
                         if (profile.sshUsername.equals("root", ignoreCase = true) &&
                             profile.tunnelType in listOf(
                                 TunnelType.SSH, TunnelType.DNSTT_SSH,
-                                TunnelType.SLIPSTREAM_SSH, TunnelType.NOIZDNS_SSH,
-                                TunnelType.VAYDNS_SSH, TunnelType.NAIVE_SSH,
-                                TunnelType.SOAR_SSH
+                                TunnelType.NOIZDNS_SSH
                             )
                         ) {
                             Card(
@@ -1913,7 +1864,6 @@ private fun ConnectionStatusStrip(
     activeProfile: ServerProfile?,
     activeChain: ProfileChain? = null,
     isProxyOnly: Boolean,
-    snowflakeBootstrapProgress: Int,
     uploadSpeed: Long = 0,
     downloadSpeed: Long = 0,
     totalUpload: Long = 0,
@@ -1928,8 +1878,6 @@ private fun ConnectionStatusStrip(
     val isConnecting = connectionState is ConnectionState.Connecting ||
             connectionState is ConnectionState.Disconnecting
     val isError = connectionState is ConnectionState.Error
-    val showTorProgress = connectionState is ConnectionState.Connecting &&
-            snowflakeBootstrapProgress in 0..99
     val showDnsPoolProgress = dnsPoolScan.isRunning && dnsPoolScan.total > 0
 
     val statusColor by animateColorAsState(
@@ -2138,36 +2086,6 @@ private fun ConnectionStatusStrip(
                 }
             }
 
-            // Tor bootstrap progress
-            AnimatedVisibility(
-                visible = showTorProgress,
-                enter = expandVertically(animationSpec = tween(300)) + fadeIn(animationSpec = tween(300)),
-                exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(200))
-            ) {
-                Column {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LinearProgressIndicator(
-                            progress = { snowflakeBootstrapProgress / 100f },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = ConnectingOrange,
-                            trackColor = ConnectingOrange.copy(alpha = 0.2f),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "Tor: $snowflakeBootstrapProgress%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ConnectingOrange
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -2182,7 +2100,6 @@ private fun formatCountdown(totalSeconds: Int): String {
 private fun ConnectFab(
     connectionState: ConnectionState,
     hasProfile: Boolean,
-    snowflakeBootstrapProgress: Int,
     onToggleConnection: () -> Unit,
     modifier: Modifier = Modifier
 ) {

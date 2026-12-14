@@ -8,7 +8,6 @@ import net.hydra.tunnel.domain.model.ServerProfile
 import net.hydra.tunnel.domain.model.TrafficStats
 import net.hydra.tunnel.domain.model.DnsResolver
 import net.hydra.tunnel.domain.model.DnsTransport
-import net.hydra.tunnel.domain.model.SoarConfig
 import net.hydra.tunnel.domain.model.TunnelType
 import net.hydra.tunnel.domain.repository.ResolverScannerRepository
 import net.hydra.tunnel.domain.repository.VpnRepository
@@ -16,20 +15,11 @@ import net.hydra.tunnel.tunnel.DnsDoHProxy
 import net.hydra.tunnel.tunnel.DnsPoolScanState
 import net.hydra.tunnel.tunnel.DnsPoolScanner
 import net.hydra.tunnel.tunnel.DnsttBridge
-import net.hydra.tunnel.tunnel.VaydnsBridge
 import net.hydra.tunnel.tunnel.DohBridge
 import net.hydra.tunnel.tunnel.HevSocks5Tunnel
-import net.hydra.tunnel.tunnel.ResolverConfig
-import net.hydra.tunnel.tunnel.SlipstreamBridge
-import net.hydra.tunnel.tunnel.SoarBridge
 import net.hydra.tunnel.tunnel.DnsttSocksBridge
-import net.hydra.tunnel.tunnel.SlipstreamSocksBridge
-import net.hydra.tunnel.tunnel.NaiveBridge
-import net.hydra.tunnel.tunnel.NaiveSocksBridge
-import net.hydra.tunnel.tunnel.SnowflakeBridge
 import net.hydra.tunnel.tunnel.Socks5ProxyBridge
 import net.hydra.tunnel.tunnel.SshTunnelBridge
-import net.hydra.tunnel.tunnel.TorSocksBridge
 import net.hydra.tunnel.tunnel.VlessBridge
 import net.hydra.tunnel.tunnel.VmessBridge
 import net.hydra.tunnel.tunnel.TrojanBridge
@@ -244,7 +234,6 @@ class VpnRepositoryImpl @Inject constructor(
 
     private var connectedProfile: ServerProfile? = null
     private var currentTunFd: ParcelFileDescriptor? = null
-    private var tunnelStartException: Exception? = null
     private var currentTunnelType: TunnelType? = null
 
     /**
@@ -265,47 +254,6 @@ class VpnRepositoryImpl @Inject constructor(
         connectedProfile = profile
 
         return Result.success(Unit)
-    }
-
-    /**
-     * Start the Slipstream SOCKS5 proxy. Call this BEFORE establishing the VPN interface.
-     * This ensures the proxy is ready to handle traffic when the VPN starts routing.
-     */
-    suspend fun startSlipstreamProxy(
-        profile: ServerProfile,
-        portOverride: Int? = null,
-        hostOverride: String? = null,
-        resolverOverride: List<DnsResolver>? = null
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        connectedProfile = profile
-        val debugLogging = preferencesDataStore.debugLogging.first()
-
-        // Convert profile (or global override) to resolver config.
-        // Deduplicate by host:port to avoid "Duplicate resolver address" from native code.
-        val effectiveResolvers = resolverOverride ?: profile.resolvers
-        val resolvers = effectiveResolvers.map { resolver ->
-            ResolverConfig(
-                host = resolver.host,
-                port = resolver.port,
-                authoritative = resolver.authoritative
-            )
-        }.distinctBy { "${it.host}:${it.port}" }
-
-        val listenPort = portOverride ?: preferencesDataStore.proxyListenPort.first()
-        val listenHost = hostOverride ?: preferencesDataStore.proxyListenAddress.first()
-        val success = startSlipstreamClient(profile.domain, resolvers, profile, debugLogging, listenPort, listenHost)
-
-        if (success) {
-            Log.i(TAG, "Slipstream SOCKS5 proxy started successfully")
-            currentTunnelType = TunnelType.SLIPSTREAM
-            // Note: Caller should verify proxy is ready by checking the port
-            Result.success(Unit)
-        } else {
-            val error = tunnelStartException?.message ?: "Failed to start Slipstream proxy"
-            connectedProfile = null
-            Log.e(TAG, "Failed to start Slipstream proxy: $error")
-            Result.failure(Exception(error))
-        }
     }
 
     /**
@@ -453,139 +401,6 @@ class VpnRepositoryImpl @Inject constructor(
      * Start the VayDNS SOCKS5 proxy. Similar to DNSTT but uses the VayDNS
      * tunnel implementation for DNS tunnelling.
      */
-    suspend fun startVaydnsProxy(
-        profile: ServerProfile,
-        portOverride: Int? = null,
-        hostOverride: String? = null,
-        resolverOverride: List<DnsResolver>? = null
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        connectedProfile = profile
-
-        val poolResult = applyDnsPoolIfEnabled(profile, resolverOverride)
-        if (poolResult.isFailure) {
-            val msg = poolResult.exceptionOrNull()?.message ?: "DNS pool scan failed"
-            Log.e(TAG, "Pool scan failed: $msg")
-            connectedProfile = null
-            return@withContext Result.failure(Exception(msg))
-        }
-        val effectiveOverride = poolResult.getOrNull() ?: resolverOverride
-
-        // Resolve domain names to IPs — Go on Android cannot resolve hostnames.
-        val dnsServer = formatDnsServerAddress(profile, effectiveOverride)
-
-        val proxyPort = portOverride ?: preferencesDataStore.proxyListenPort.first()
-        val proxyHost = hostOverride ?: preferencesDataStore.proxyListenAddress.first()
-
-        var tunedQname = profile.vaydnsMaxQnameLen
-        var tunedRps = profile.vaydnsRps
-        if (profile.dnsAutoTune) {
-            val r = net.hydra.tunnel.tunnel.DnsResolverProber.probe(
-                resolvers = dnsServer,
-                tunnelDomain = profile.domain,
-                recordType = profile.vaydnsRecordType,
-                authoritative = false,  // VayDNS has no authoritative mode
-            )
-            Log.i(TAG, "[Auto] VayDNS probed: qname=${r.maxQnameLen} rps=${r.rpsLimit} probed=${r.probed} rec=${profile.vaydnsRecordType}")
-            tunedQname = r.maxQnameLen
-            tunedRps = r.rpsLimit
-        }
-
-        val result = VaydnsBridge.startClient(
-            dnsServer = dnsServer,
-            tunnelDomain = profile.domain,
-            publicKey = profile.dnsttPublicKey,
-            listenPort = proxyPort,
-            listenHost = proxyHost,
-            dnsttCompat = profile.vaydnsDnsttCompat,
-            maxPayload = 0,
-            recordType = profile.vaydnsRecordType,
-            maxQnameLen = tunedQname,
-            rps = tunedRps,
-            idleTimeout = profile.vaydnsIdleTimeout,
-            keepalive = profile.vaydnsKeepalive,
-            udpTimeout = profile.vaydnsUdpTimeout,
-            maxNumLabels = profile.vaydnsMaxNumLabels,
-            clientIdSize = profile.vaydnsClientIdSize,
-            resolverMode = profile.resolverMode.value,
-            rrSpreadCount = profile.rrSpreadCount
-        )
-
-        if (result.isSuccess) {
-            Log.i(TAG, "VayDNS SOCKS5 proxy started successfully")
-            currentTunnelType = TunnelType.VAYDNS
-            Result.success(Unit)
-        } else {
-            val error = result.exceptionOrNull()?.message ?: "Failed to start VayDNS proxy"
-            connectedProfile = null
-            Log.e(TAG, "Failed to start VayDNS proxy: $error")
-            Result.failure(Exception(error))
-        }
-    }
-
-    /**
-     * Start the Soar client's local SOCKS5 proxy. Soar sends through every
-     * resolver at once and probes query sizes per path itself, so the resolver
-     * list is passed as-is: no DNS pool scan and no auto-tune.
-     *
-     * [socksProxyAddr] routes resolver traffic (as DNS over TCP) through a previous chain
-     * layer's SOCKS5 proxy.
-     */
-    suspend fun startSoarProxy(
-        profile: ServerProfile,
-        portOverride: Int? = null,
-        hostOverride: String? = null,
-        resolverOverride: List<DnsResolver>? = null,
-        socksProxyAddr: String? = null,
-        socksProxyUser: String? = null,
-        socksProxyPass: String? = null
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        connectedProfile = profile
-
-        // Resolve hostnames to IPs — Go on Android cannot resolve hostnames.
-        val resolvers = (resolverOverride ?: profile.resolvers).joinToString(",") {
-            val ip = resolveHost(it.host)
-            if (ip.contains(':')) "[$ip]:${it.port}" else "$ip:${it.port}"
-        }
-
-        val proxyPort = portOverride ?: preferencesDataStore.proxyListenPort.first()
-        val proxyHost = hostOverride ?: preferencesDataStore.proxyListenAddress.first()
-
-        // Discovery candidates are vetted before Soar's bundled global list. Soar's
-        // in-country lists apply only when discovering from its own lists.
-        val (discoveryCountry, discoveryCandidates) = when {
-            !profile.soarDiscovery -> profile.soarCountry to emptyList<String>()
-            profile.soarDiscoveryList == SoarConfig.LIST_APP -> "" to resolverScanner.getDefaultResolversShuffled()
-            profile.soarDiscoveryList == SoarConfig.LIST_CUSTOM -> "" to SoarConfig.splitCandidates(profile.soarDiscoveryCustom)
-            else -> profile.soarCountry to emptyList<String>()
-        }
-
-        val result = SoarBridge.startClient(
-            resolvers = resolvers,
-            zone = profile.domain,
-            publicKey = profile.dnsttPublicKey,
-            listenPort = proxyPort,
-            listenHost = proxyHost,
-            discovery = profile.soarDiscovery,
-            country = discoveryCountry,
-            candidates = discoveryCandidates.joinToString(","),
-            tcpMode = profile.soarTcpMode,
-            verbose = preferencesDataStore.debugLogging.first(),
-            upstreamSocks = socksProxyAddr,
-            upstreamSocksUser = socksProxyUser,
-            upstreamSocksPass = socksProxyPass
-        )
-
-        if (result.isSuccess) {
-            Log.i(TAG, "Soar SOCKS5 proxy started successfully")
-            currentTunnelType = TunnelType.SOAR
-            Result.success(Unit)
-        } else {
-            val error = result.exceptionOrNull()?.message ?: "Failed to start Soar proxy"
-            connectedProfile = null
-            Log.e(TAG, "Failed to start Soar proxy: $error")
-            Result.failure(Exception(error))
-        }
-    }
 
     /**
      * Start the DoH SOCKS5 proxy. Call this AFTER establishing the VPN interface.
@@ -806,42 +621,6 @@ class VpnRepositoryImpl @Inject constructor(
     }
 
     /**
-     * Start SlipstreamSocksBridge — a middleman SOCKS5 proxy for Slipstream non-SSH.
-     * Chains CONNECT to Slipstream's SOCKS5 and handles FWD_UDP (DNS/UDP) directly.
-     */
-    suspend fun startSlipstreamSocksBridge(
-        slipstreamPort: Int,
-        slipstreamHost: String,
-        bridgePort: Int,
-        bridgeHost: String,
-        socksUsername: String? = null,
-        socksPassword: String? = null,
-        dnsServer: String? = null,
-        dnsFallback: String? = null
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        val localAuthUser = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
-        val localAuthPass = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
-        val result = SlipstreamSocksBridge.start(
-            slipstreamPort = slipstreamPort,
-            slipstreamHost = slipstreamHost,
-            listenPort = bridgePort,
-            listenHost = bridgeHost,
-            socksUsername = socksUsername,
-            socksPassword = socksPassword,
-            dnsServer = dnsServer,
-            dnsFallback = dnsFallback,
-            localAuthUsername = localAuthUser,
-            localAuthPassword = localAuthPass
-        )
-        if (result.isSuccess) {
-            Log.i(TAG, "SlipstreamSocksBridge started on $bridgeHost:$bridgePort -> $slipstreamHost:$slipstreamPort")
-        } else {
-            Log.e(TAG, "Failed to start SlipstreamSocksBridge: ${result.exceptionOrNull()?.message}")
-        }
-        result
-    }
-
-    /**
      * Start DnsttSocksBridge — a middleman SOCKS5 proxy for DNSTT standalone.
      * Chains CONNECT to DNSTT's raw tunnel (→ Dante) and handles FWD_UDP (DNS) via worker pool.
      */
@@ -878,100 +657,8 @@ class VpnRepositoryImpl @Inject constructor(
     }
 
     /**
-     * Start NaiveSocksBridge — a middleman SOCKS5 proxy for standalone NaiveProxy.
-     * Chains CONNECT to NaiveProxy's SOCKS5 (NO_AUTH) and handles FWD_UDP (DNS) via worker pool.
-     */
-    suspend fun startNaiveSocksBridge(
-        naivePort: Int,
-        naiveHost: String,
-        bridgePort: Int,
-        bridgeHost: String,
-        dnsServer: String? = null,
-        dnsFallback: String? = null
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        val localAuthUser = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
-        val localAuthPass = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
-        val result = NaiveSocksBridge.start(
-            naivePort = naivePort,
-            naiveHost = naiveHost,
-            listenPort = bridgePort,
-            listenHost = bridgeHost,
-            dnsServer = dnsServer,
-            dnsFallback = dnsFallback,
-            localAuthUsername = localAuthUser,
-            localAuthPassword = localAuthPass
-        )
-        if (result.isSuccess) {
-            Log.i(TAG, "NaiveSocksBridge started on $bridgeHost:$bridgePort -> $naiveHost:$naivePort")
-        } else {
-            Log.e(TAG, "Failed to start NaiveSocksBridge: ${result.exceptionOrNull()?.message}")
-        }
-        result
-    }
-
-    /**
-     * Start the Snowflake proxy stack: Snowflake PT + Tor + TorSocksBridge.
-     * Call this AFTER establishing the VPN interface.
-     *
-     * Port allocation:
-     * - bridgePort (proxyPort): TorSocksBridge (what hev-socks5-tunnel connects to)
-     * - torSocksPort (proxyPort+1): Tor SOCKS5 (what bridge chains CONNECT to)
-     * - snowflakePtPort (proxyPort+2): Snowflake PT SOCKS5 (what Tor connects through)
-     */
-    suspend fun startSnowflakeProxy(
-        profile: ServerProfile,
-        snowflakePtPort: Int,
-        torSocksPort: Int,
-        bridgePort: Int,
-        upstreamSocksAddr: java.net.InetSocketAddress? = null
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        connectedProfile = profile
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-
-        // Step 1: Start Snowflake PT + Tor (or other PT based on bridge lines)
-        val sfResult = SnowflakeBridge.startClient(
-            context = context,
-            snowflakePort = snowflakePtPort,
-            torSocksPort = torSocksPort,
-            listenHost = proxyHost,
-            bridgeLines = profile.torBridgeLines,
-            upstreamSocksAddr = upstreamSocksAddr
-        )
-
-        if (sfResult.isFailure) {
-            connectedProfile = null
-            Log.e(TAG, "Failed to start Snowflake + Tor: ${sfResult.exceptionOrNull()?.message}")
-            return@withContext Result.failure(sfResult.exceptionOrNull() ?: Exception("Failed to start Snowflake"))
-        }
-
-        // Step 2: Start TorSocksBridge
-        // Tor SOCKS5 is always local — use 127.0.0.1 for upstream, proxyHost for listen
-        val localAuthUser = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
-        val localAuthPass = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
-        val bridgeResult = TorSocksBridge.start(
-            torSocksPort = torSocksPort,
-            torHost = "127.0.0.1",
-            listenPort = bridgePort,
-            listenHost = proxyHost,
-            localAuthUsername = localAuthUser,
-            localAuthPassword = localAuthPass
-        )
-
-        if (bridgeResult.isFailure) {
-            SnowflakeBridge.stopClient()
-            connectedProfile = null
-            Log.e(TAG, "Failed to start TorSocksBridge: ${bridgeResult.exceptionOrNull()?.message}")
-            return@withContext Result.failure(bridgeResult.exceptionOrNull() ?: Exception("Failed to start TorSocksBridge"))
-        }
-
-        currentTunnelType = TunnelType.SNOWFLAKE
-        Log.i(TAG, "Snowflake proxy stack started successfully")
-        Result.success(Unit)
-    }
-
-    /**
      * Start hev-socks5-tunnel after the VPN interface is established.
-     * Call this AFTER startSlipstreamProxy() succeeds and VPN interface is established.
+     * Call this AFTER the tunnel's SOCKS5 proxy has started and the VPN interface is established.
      *
      * DNS resolution works through the VPN's configured DNS servers (via VpnService.addDnsServer())
      * combined with hev-socks5-tunnel's UDP-over-TCP mode that tunnels DNS queries through SOCKS5.
@@ -1038,15 +725,10 @@ class VpnRepositoryImpl @Inject constructor(
     }
 
     /**
-     * Stop the currently running proxy (Slipstream, DNSTT, or SSH).
+     * Stop the currently running proxy for the active tunnel type.
      */
     private fun stopCurrentProxy() {
         when (currentTunnelType) {
-            TunnelType.SLIPSTREAM -> {
-                Log.d(TAG, "Stopping Slipstream proxy and bridge")
-                SlipstreamSocksBridge.stop()
-                SlipstreamBridge.stopClient()
-            }
             TunnelType.DNSTT -> {
                 Log.d(TAG, "Stopping DNSTT proxy")
                 DnsttBridge.stopClient()
@@ -1055,11 +737,6 @@ class VpnRepositoryImpl @Inject constructor(
             TunnelType.NOIZDNS -> {
                 Log.d(TAG, "Stopping NoizDNS proxy")
                 DnsttBridge.stopClient()
-                DnsDoHProxy.stop()
-            }
-            TunnelType.VAYDNS -> {
-                Log.d(TAG, "Stopping VayDNS proxy")
-                VaydnsBridge.stopClient()
                 DnsDoHProxy.stop()
             }
             TunnelType.SSH -> {
@@ -1078,35 +755,9 @@ class VpnRepositoryImpl @Inject constructor(
                 DnsttBridge.stopClient()
                 DnsDoHProxy.stop()
             }
-            TunnelType.VAYDNS_SSH -> {
-                Log.d(TAG, "Stopping VayDNS+SSH: SSH first, then VayDNS")
-                SshTunnelBridge.stop()
-                VaydnsBridge.stopClient()
-                DnsDoHProxy.stop()
-            }
-            TunnelType.SLIPSTREAM_SSH -> {
-                Log.d(TAG, "Stopping Slipstream+SSH: SSH first, then Slipstream")
-                SshTunnelBridge.stop()
-                SlipstreamBridge.stopClient()
-            }
             TunnelType.DOH -> {
                 Log.d(TAG, "Stopping DoH proxy")
                 DohBridge.stop()
-            }
-            TunnelType.SNOWFLAKE -> {
-                Log.d(TAG, "Stopping Snowflake: TorSocksBridge first, then Snowflake+Tor")
-                TorSocksBridge.stop()
-                SnowflakeBridge.stopClient()
-            }
-            TunnelType.NAIVE_SSH -> {
-                Log.d(TAG, "Stopping NaiveProxy+SSH: SSH first, then NaiveProxy")
-                SshTunnelBridge.stop()
-                NaiveBridge.stop()
-            }
-            TunnelType.NAIVE -> {
-                Log.d(TAG, "Stopping standalone NaiveProxy: bridge first, then NaiveProxy")
-                NaiveSocksBridge.stop()
-                NaiveBridge.stop()
             }
             TunnelType.SOCKS5 -> {
                 Log.d(TAG, "Stopping SOCKS5 proxy bridge")
@@ -1124,150 +775,15 @@ class VpnRepositoryImpl @Inject constructor(
                 Log.d(TAG, "Stopping Trojan proxy bridge")
                 TrojanBridge.stop()
             }
-            TunnelType.SOAR -> {
-                Log.d(TAG, "Stopping Soar: bridge first, then Soar")
-                Socks5ProxyBridge.stop()
-                SoarBridge.stopClient()
-            }
-            TunnelType.SOAR_SSH -> {
-                Log.d(TAG, "Stopping Soar+SSH: SSH first, then Soar")
-                SshTunnelBridge.stop()
-                SoarBridge.stopClient()
-            }
             null -> {
                 // Try to stop all just in case
                 Log.d(TAG, "No tunnel type set, stopping all proxies")
-                SlipstreamSocksBridge.stop()
-                SlipstreamBridge.stopClient()
                 DnsttBridge.stopClient()
-                VaydnsBridge.stopClient()
-                SoarBridge.stopClient()
                 SshTunnelBridge.stop()
                 DnsDoHProxy.stop()
-                TorSocksBridge.stop()
-                SnowflakeBridge.stopClient()
-                NaiveSocksBridge.stop()
-                NaiveBridge.stop()
             }
         }
         currentTunnelType = null
-    }
-
-    @Deprecated("Use startSlipstreamProxy() and startTun2Socks() instead for proper startup ordering")
-    fun startWithFd(
-        profile: ServerProfile,
-        pfd: ParcelFileDescriptor,
-        vpnProtect: ((java.net.DatagramSocket) -> Boolean)? = null
-    ): Result<Unit> {
-        connectedProfile = profile
-        currentTunFd = pfd
-
-        val debugLogging = runBlocking { preferencesDataStore.debugLogging.first() }
-
-        // Convert profile to resolver config
-        val resolvers = profile.resolvers.map { resolver ->
-            ResolverConfig(
-                host = resolver.host,
-                port = resolver.port,
-                authoritative = resolver.authoritative
-            )
-        }
-
-        // Start the tunnel in a background coroutine
-        scope.launch(Dispatchers.IO) {
-            try {
-                // Step 1: Start the Slipstream DNS tunnel (SOCKS5 proxy)
-                val proxyPort = runBlocking { preferencesDataStore.proxyListenPort.first() }
-                val proxyHost = runBlocking { preferencesDataStore.proxyListenAddress.first() }
-                val success = startSlipstreamClient(profile.domain, resolvers, profile, debugLogging, proxyPort, proxyHost)
-
-                if (!success) {
-                    val error = tunnelStartException?.message ?: "Failed to start tunnel"
-                    _connectionState.value = ConnectionState.Error(error)
-                    connectedProfile = null
-                    Log.e(TAG, "Failed to start tunnel: $error")
-                    return@launch
-                }
-
-                // Give the SOCKS5 proxy time to start
-                Thread.sleep(500)
-
-                // Step 2: Start hev-socks5-tunnel (tun2socks)
-                // This routes TUN traffic through the SOCKS5 proxy
-                val mtu2 = try { preferencesDataStore.vpnMtu.first() } catch (_: Exception) { PreferencesDataStore.DEFAULT_MTU }
-
-                Log.i(TAG, "========================================")
-                Log.i(TAG, "Starting hev-socks5-tunnel")
-                val localAuthEnabled = runBlocking { preferencesDataStore.proxyAuthEnabled.first() }
-                val localAuthUser = if (localAuthEnabled) runBlocking { preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } } else null
-                val localAuthPass = if (localAuthEnabled) runBlocking { preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } } else null
-
-                Log.i(TAG, "  SOCKS5 proxy: 127.0.0.1:$proxyPort")
-                Log.i(TAG, "  SOCKS auth: ${if (localAuthEnabled) "enabled" else "disabled"}")
-                Log.i(TAG, "  MTU: $mtu2")
-                Log.i(TAG, "========================================")
-
-                val hevResult = HevSocks5Tunnel.start(
-                    tunFd = pfd,
-                    socksAddress = "127.0.0.1",
-                    socksPort = proxyPort,
-                    socksUsername = localAuthUser,
-                    socksPassword = localAuthPass,
-                    mtu = mtu2,
-                    ipv4Address = "10.255.255.1",
-                    ipv6Address = "fd00::1"
-                )
-
-                if (hevResult.isSuccess) {
-                    _connectionState.value = ConnectionState.Connected(profile)
-                    Log.i(TAG, "Tunnel started successfully")
-                } else {
-                    val error = hevResult.exceptionOrNull()?.message ?: "Failed to start tun2socks"
-                    _connectionState.value = ConnectionState.Error(error)
-                    connectedProfile = null
-                    // Stop the SOCKS5 proxy since tun2socks failed
-                    SlipstreamBridge.stopClient()
-                    Log.e(TAG, "Failed to start tunnel: $error")
-                }
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Exception starting tunnel", e)
-                _connectionState.value = ConnectionState.Error(e.message ?: "Unknown error")
-                connectedProfile = null
-            }
-        }
-
-        return Result.success(Unit)
-    }
-
-    private fun startSlipstreamClient(
-        domain: String,
-        resolvers: List<ResolverConfig>,
-        profile: ServerProfile,
-        debugLogging: Boolean,
-        listenPort: Int,
-        listenHost: String
-    ): Boolean {
-        tunnelStartException = null
-        val result = SlipstreamBridge.startClient(
-            domain = domain,
-            resolvers = resolvers,
-            congestionControl = profile.congestionControl.value,
-            keepAliveInterval = profile.keepAliveInterval,
-            tcpListenPort = listenPort,
-            tcpListenHost = listenHost,
-            gsoEnabled = profile.gsoEnabled,
-            debugPoll = debugLogging,
-            debugStreams = debugLogging,
-            idlePollIntervalMs = 10000,
-            idleTimeoutMs = 120000
-        )
-        if (result.isFailure) {
-            val exception = result.exceptionOrNull()
-            tunnelStartException = Exception("DNS tunnel failed: ${exception?.message ?: "Unknown error"}", exception)
-            Log.e(TAG, "Failed to start Slipstream client", exception)
-        }
-        return result.isSuccess
     }
 
     override suspend fun disconnect(): Result<Unit> {
@@ -1281,7 +797,7 @@ class VpnRepositoryImpl @Inject constructor(
             // Stop hev-socks5-tunnel first
             HevSocks5Tunnel.stop()
 
-            // Then stop the current proxy (Slipstream or DNSTT)
+            // Then stop the current proxy
             stopCurrentProxy()
 
             currentTunFd = null
@@ -1332,24 +848,12 @@ class VpnRepositoryImpl @Inject constructor(
         var pktReceived = 0L
 
         when (currentTunnelType) {
-            TunnelType.SLIPSTREAM -> {
-                sent = SlipstreamSocksBridge.getTunnelTxBytes()
-                received = SlipstreamSocksBridge.getTunnelRxBytes()
-            }
-            TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS -> {
-                // VAYDNS in proxy-only mode relays through DnsttSocksBridge on the
-                // SOCKS5 listen port, same as DNSTT/NOIZDNS — so its byte counters
-                // are authoritative in both proxy-only and VPN mode.
+            TunnelType.DNSTT, TunnelType.NOIZDNS -> {
                 sent = DnsttSocksBridge.getTunnelTxBytes()
                 received = DnsttSocksBridge.getTunnelRxBytes()
             }
             TunnelType.SSH, TunnelType.DNSTT_SSH, TunnelType.NOIZDNS_SSH,
-            TunnelType.SLIPSTREAM_SSH, TunnelType.NAIVE_SSH, TunnelType.VAYDNS_SSH,
-            TunnelType.SOAR_SSH -> {
-                sent = SshTunnelBridge.getTunnelTxBytes()
-                received = SshTunnelBridge.getTunnelRxBytes()
-            }
-            TunnelType.SOCKS5, TunnelType.SOAR -> {
+            TunnelType.SOCKS5 -> {
                 sent = Socks5ProxyBridge.getTunnelTxBytes()
                 received = Socks5ProxyBridge.getTunnelRxBytes()
             }
@@ -1365,20 +869,13 @@ class VpnRepositoryImpl @Inject constructor(
                 sent = TrojanBridge.getTunnelTxBytes()
                 received = TrojanBridge.getTunnelRxBytes()
             }
-            TunnelType.NAIVE -> {
-                sent = NaiveSocksBridge.getTunnelTxBytes()
-                received = NaiveSocksBridge.getTunnelRxBytes()
-            }
             TunnelType.DOH -> {
                 sent = DohBridge.getTunnelTxBytes()
                 received = DohBridge.getTunnelRxBytes()
             }
             else -> {
-                // Snowflake falls through here. It's Go-backed and gomobile
-                // doesn't expose byte counters, so in VPN mode we read
-                // TUN-level stats via HevSocks5Tunnel; in proxy-only mode
-                // Snowflake currently shows 0 bytes until Go-side counter
-                // exposure is added.
+                // Fall back to TUN-level stats for tunnel types without
+                // dedicated byte counters.
                 val stats = HevSocks5Tunnel.getStats() ?: return
                 sent = stats.txBytes
                 received = stats.rxBytes

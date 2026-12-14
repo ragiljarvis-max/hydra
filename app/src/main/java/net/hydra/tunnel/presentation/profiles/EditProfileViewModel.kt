@@ -10,7 +10,6 @@ import net.hydra.tunnel.domain.model.DnsResolver
 import net.hydra.tunnel.domain.model.ResolverMode
 import net.hydra.tunnel.domain.model.DnsTransport
 import net.hydra.tunnel.domain.model.ServerProfile
-import net.hydra.tunnel.domain.model.SoarConfig
 import net.hydra.tunnel.domain.model.SshAuthType
 import net.hydra.tunnel.domain.model.ConnectionState
 import net.hydra.tunnel.domain.model.TunnelType
@@ -54,20 +53,6 @@ data class DohTestResult(
 
 /** Which DoH servers to include in a scan. */
 enum class DohTestScope { ALL, PRESETS, CUSTOM }
-
-/**
- * UI-only bridge type selector. Not persisted — the actual bridge lines are stored
- * in torBridgeLines and transport is auto-detected at runtime.
- */
-enum class TorBridgeType(val displayName: String) {
-    SNOWFLAKE("Snowflake"),
-    DIRECT("Direct"),
-    SNOWFLAKE_AMP("Snowflake (AMP)"),
-    OBFS4("obfs4"),
-    MEEK_AZURE("Meek"),
-    SMART("Smart Connect"),
-    CUSTOM("Custom")
-}
 
 /** SSH transport mode — mutually exclusive. Only shown for SSH-only tunnel type. */
 enum class SshTransport(val displayName: String) {
@@ -124,23 +109,8 @@ data class EditProfileUiState(
     val sshPrivateKey: String = "",
     val sshKeyPassphrase: String = "",
     val sshPrivateKeyError: String? = null,
-    // Tor bridge type selector (UI-only, not persisted)
-    val torBridgeType: TorBridgeType = TorBridgeType.SNOWFLAKE,
-    // Custom Tor bridge lines (Snowflake profiles only, one per line)
-    val torBridgeLines: String = "",
-    val torBridgeLinesError: String? = null,
-    // Bridge request state
-    val isRequestingBridges: Boolean = false,
-    val isAskingTor: Boolean = false,
     // DNSTT authoritative mode (aggressive query rate for own servers)
     val dnsttAuthoritative: Boolean = false,
-    // NaiveProxy fields (NAIVE_SSH tunnel type)
-    val naivePort: String = "443",
-    val naiveUsername: String = "",
-    val naivePassword: String = "",
-    val naivePortError: String? = null,
-    val naiveUsernameError: String? = null,
-    val naivePasswordError: String? = null,
     // Preserved sort order for updates (not editable)
     val sortOrder: Int = 0,
     // Preserved pin state for updates (not editable)
@@ -154,9 +124,8 @@ data class EditProfileUiState(
     val boundDeviceId: String = "",
     // NoizDNS stealth mode
     val noizdnsStealth: Boolean = false,
-    // When true, DNS query length and (for VayDNS) rate limit are probed at
-    // connect time instead of read from dnsPayloadSize / vaydnsMaxQnameLen /
-    // vaydnsRps. Applies to DNSTT/NoizDNS/VayDNS.
+    // When true, DNS query length is probed at connect time instead of read
+    // from dnsPayloadSize. Applies to DNSTT/NoizDNS.
     val dnsAutoTune: Boolean = false,
     // DNS query payload size (default 100, 0 = full capacity)
     val dnsPayloadSize: Int = 100,
@@ -169,18 +138,6 @@ data class EditProfileUiState(
     // SOCKS5 proxy fields
     val socks5ServerPort: String = "1080",
     val socks5ServerPortError: String? = null,
-    // VayDNS fields
-    val vaydnsDnsttCompat: Boolean = false,
-    val vaydnsRecordType: String = "txt",
-    val vaydnsMaxQnameLen: Int = 101,
-    val vaydnsRps: String = "0",
-    // VayDNS advanced fields
-    val vaydnsIdleTimeout: String = "0",
-    val vaydnsKeepalive: String = "0",
-    val vaydnsUdpTimeout: String = "0",
-    val vaydnsMaxNumLabels: String = "0",
-    val vaydnsClientIdSize: String = "0",
-    val vaydnsAdvancedExpanded: Boolean = false,
     // SSH transport mode (mutually exclusive)
     val sshTransport: SshTransport = SshTransport.DIRECT,
     // Shared TLS SNI (used by Direct+TLS, HTTP Proxy+TLS, and WebSocket wss://)
@@ -240,20 +197,38 @@ data class EditProfileUiState(
     val trojanWsPath: String = "/",
     val trojanSni: String = "",
     val trojanAllowInsecure: Boolean = true,
-    // Soar fields
-    val soarDiscovery: Boolean = false,
+
+    // Fields of the removed tunnel types. They stay because the editor's shared
+    // state carries them through copy() calls; nothing reads them for logic.
     val soarCountry: String = "",
-    val soarDiscoveryList: String = SoarConfig.LIST_SOAR,
+    val soarDiscoveryList: String = "soar",
+    val soarDiscoveryCustomHidden: Boolean = false,
+    val soarTcpMode: String = "auto",
+    val isAskingTor: Boolean = false,
+    val isRequestingBridges: Boolean = false,
+    val naivePassword: String = "",
+    val naivePasswordError: String? = null,
+    val naivePort: String = "443",
+    val naivePortError: String? = null,
+    val naiveUsername: String = "",
+    val naiveUsernameError: String? = null,
+    val soarDiscovery: Boolean = false,
     val soarDiscoveryCustom: String = "",
     val soarDiscoveryCustomError: String? = null,
-    // A locked profile's custom list ships with its hidden resolvers: keep it, don't show it
-    val soarDiscoveryCustomHidden: Boolean = false,
-    // Discovery off with no resolvers at all (a locked profile's hidden list can be empty)
     val soarDiscoveryError: String? = null,
-    val soarTcpMode: String = SoarConfig.TCP_AUTO,
+    val vaydnsAdvancedExpanded: Boolean = false,
+    val vaydnsClientIdSize: Int = 4,
+    val vaydnsDnsttCompat: Boolean = false,
+    val vaydnsIdleTimeout: Int = 30,
+    val vaydnsKeepalive: Int = 5,
+    val vaydnsMaxNumLabels: Int = 3,
+    val vaydnsMaxQnameLen: Int = 255,
+    val vaydnsRecordType: String = "txt",
+    val vaydnsRps: Int = 10,
+    val vaydnsUdpTimeout: Int = 30,
 ) {
     val useSsh: Boolean
-        get() = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.SLIPSTREAM_SSH || tunnelType == TunnelType.NAIVE_SSH || tunnelType == TunnelType.NOIZDNS_SSH || tunnelType == TunnelType.VAYDNS_SSH || tunnelType == TunnelType.SOAR_SSH
+        get() = tunnelType == TunnelType.SSH || tunnelType == TunnelType.DNSTT_SSH || tunnelType == TunnelType.NOIZDNS_SSH
 
     val isDnsttBased: Boolean
         get() = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH
@@ -261,35 +236,14 @@ data class EditProfileUiState(
     val isNoizdnsBased: Boolean
         get() = tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
 
-    val isVaydnsBased: Boolean
-        get() = tunnelType == TunnelType.VAYDNS || tunnelType == TunnelType.VAYDNS_SSH
-
     val isDnsttOrNoizBased: Boolean
         get() = isDnsttBased || isNoizdnsBased
-
-    val isDnsttOrNoizOrVaydnsBased: Boolean
-        get() = isDnsttBased || isNoizdnsBased || isVaydnsBased
-
-    val isSlipstreamBased: Boolean
-        get() = tunnelType == TunnelType.SLIPSTREAM || tunnelType == TunnelType.SLIPSTREAM_SSH
 
     val isSshOnly: Boolean
         get() = tunnelType == TunnelType.SSH
 
     val isDoh: Boolean
         get() = tunnelType == TunnelType.DOH
-
-    val isSnowflake: Boolean
-        get() = tunnelType == TunnelType.SNOWFLAKE
-
-    val isNaiveSsh: Boolean
-        get() = tunnelType == TunnelType.NAIVE_SSH
-
-    val isNaive: Boolean
-        get() = tunnelType == TunnelType.NAIVE
-
-    val isNaiveBased: Boolean
-        get() = tunnelType == TunnelType.NAIVE || tunnelType == TunnelType.NAIVE_SSH
 
     val isSocks5: Boolean
         get() = tunnelType == TunnelType.SOCKS5
@@ -307,11 +261,17 @@ data class EditProfileUiState(
     val isProxyBased: Boolean
         get() = isVless || isVmess || isTrojan
 
-    val isSoarBased: Boolean
-        get() = tunnelType == TunnelType.SOAR || tunnelType == TunnelType.SOAR_SSH
-
     val showConnectionMethod: Boolean
-        get() = !isSshOnly && !isDoh && !isSnowflake && !isSocks5 && !isProxyBased
+        get() = !isSshOnly && !isDoh && !isSocks5 && !isProxyBased
+
+    // The protocols below were removed from the app. Their flags stay so the
+    // editor's shared layout code keeps compiling, and are permanently false.
+    val isSlipstreamBased: Boolean get() = false
+    val isVaydnsBased: Boolean get() = false
+    val isNaiveBased: Boolean get() = false
+    val isSoarBased: Boolean get() = false
+    val isSnowflake: Boolean get() = false
+    val isDnsttOrNoizOrVaydnsBased: Boolean get() = isDnsttOrNoizBased
 }
 
 @HiltViewModel
@@ -353,9 +313,6 @@ class EditProfileViewModel @Inject constructor(
         val needsResolver = initialTunnelType in setOf(
             TunnelType.DNSTT, TunnelType.DNSTT_SSH,
             TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH,
-            TunnelType.VAYDNS, TunnelType.VAYDNS_SSH,
-            TunnelType.SOAR, TunnelType.SOAR_SSH,
-            TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH
         )
         if (!needsResolver) return
         viewModelScope.launch {
@@ -418,24 +375,10 @@ class EditProfileViewModel @Inject constructor(
                     sshAuthType = profile.sshAuthType,
                     sshPrivateKey = profile.sshPrivateKey,
                     sshKeyPassphrase = profile.sshKeyPassphrase,
-                    torBridgeType = detectBridgeType(profile.torBridgeLines),
-                    torBridgeLines = profile.torBridgeLines,
                     dnsttAuthoritative = profile.dnsttAuthoritative,
                     noizdnsStealth = profile.noizdnsStealth,
                     dnsAutoTune = profile.dnsAutoTune,
                     dnsPayloadSize = profile.dnsPayloadSize,
-                    vaydnsDnsttCompat = profile.vaydnsDnsttCompat,
-                    vaydnsRecordType = profile.vaydnsRecordType,
-                    vaydnsMaxQnameLen = profile.vaydnsMaxQnameLen,
-                    vaydnsRps = if (profile.vaydnsRps > 0) profile.vaydnsRps.toInt().toString() else "0",
-                    vaydnsIdleTimeout = if (profile.vaydnsIdleTimeout == 0) "" else profile.vaydnsIdleTimeout.toString(),
-                    vaydnsKeepalive = if (profile.vaydnsKeepalive == 0) "" else profile.vaydnsKeepalive.toString(),
-                    vaydnsUdpTimeout = if (profile.vaydnsUdpTimeout == 0) "" else profile.vaydnsUdpTimeout.toString(),
-                    vaydnsMaxNumLabels = if (profile.vaydnsMaxNumLabels == 0) "" else profile.vaydnsMaxNumLabels.toString(),
-                    vaydnsClientIdSize = if (profile.vaydnsClientIdSize == 0) "" else profile.vaydnsClientIdSize.toString(),
-                    naivePort = profile.naivePort.toString(),
-                    naiveUsername = profile.naiveUsername,
-                    naivePassword = profile.naivePassword,
                     sortOrder = profile.sortOrder,
                     isPinned = profile.isPinned,
                     isLocked = profile.isLocked,
@@ -491,13 +434,6 @@ class EditProfileViewModel @Inject constructor(
                     trojanWsPath = profile.trojanWsPath,
                     trojanSni = profile.trojanSni,
                     trojanAllowInsecure = profile.trojanAllowInsecure,
-                    soarDiscovery = profile.soarDiscovery,
-                    soarCountry = profile.soarCountry,
-                    soarDiscoveryList = profile.soarDiscoveryList,
-                    soarDiscoveryCustom = SoarConfig.splitCandidates(profile.soarDiscoveryCustom).joinToString("\n"),
-                    soarDiscoveryCustomHidden = profile.isLocked && profile.resolversHidden &&
-                        profile.soarDiscoveryCustom.isNotBlank(),
-                    soarTcpMode = profile.soarTcpMode,
                     isLoading = false
                 )
             } else {
@@ -538,8 +474,7 @@ class EditProfileViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(
             useCustomResolver = enabled,
             resolvers = if (!enabled) "" else _uiState.value.resolvers,
-            resolversError = null,
-            soarDiscoveryError = null
+            resolversError = null
         )
     }
 
@@ -553,42 +488,6 @@ class EditProfileViewModel @Inject constructor(
 
     fun updateDnsPayloadSize(size: Int) {
         _uiState.value = _uiState.value.copy(dnsPayloadSize = size)
-    }
-
-    fun updateVaydnsDnsttCompat(enabled: Boolean) {
-        _uiState.value = _uiState.value.copy(vaydnsDnsttCompat = enabled)
-    }
-
-    fun updateVaydnsRecordType(type: String) {
-        _uiState.value = _uiState.value.copy(vaydnsRecordType = type)
-    }
-
-    fun updateVaydnsMaxQnameLen(len: Int) {
-        _uiState.value = _uiState.value.copy(vaydnsMaxQnameLen = len)
-    }
-
-    fun updateVaydnsRps(value: String) {
-        _uiState.value = _uiState.value.copy(vaydnsRps = value)
-    }
-
-    fun updateVaydnsIdleTimeout(value: String) {
-        _uiState.value = _uiState.value.copy(vaydnsIdleTimeout = value)
-    }
-
-    fun updateVaydnsKeepalive(value: String) {
-        _uiState.value = _uiState.value.copy(vaydnsKeepalive = value)
-    }
-
-    fun updateVaydnsUdpTimeout(value: String) {
-        _uiState.value = _uiState.value.copy(vaydnsUdpTimeout = value)
-    }
-
-    fun updateVaydnsMaxNumLabels(value: String) {
-        _uiState.value = _uiState.value.copy(vaydnsMaxNumLabels = value)
-    }
-
-    fun updateVaydnsClientIdSize(value: String) {
-        _uiState.value = _uiState.value.copy(vaydnsClientIdSize = value)
     }
 
     fun toggleVaydnsAdvanced() {
@@ -620,16 +519,8 @@ class EditProfileViewModel @Inject constructor(
         val newType = when {
             useSsh && (currentType == TunnelType.DNSTT || currentType == TunnelType.DNSTT_SSH) -> TunnelType.DNSTT_SSH
             useSsh && (currentType == TunnelType.NOIZDNS || currentType == TunnelType.NOIZDNS_SSH) -> TunnelType.NOIZDNS_SSH
-            useSsh && (currentType == TunnelType.SLIPSTREAM || currentType == TunnelType.SLIPSTREAM_SSH) -> TunnelType.SLIPSTREAM_SSH
-            useSsh && (currentType == TunnelType.NAIVE || currentType == TunnelType.NAIVE_SSH) -> TunnelType.NAIVE_SSH
-            useSsh && (currentType == TunnelType.VAYDNS || currentType == TunnelType.VAYDNS_SSH) -> TunnelType.VAYDNS_SSH
-            useSsh && (currentType == TunnelType.SOAR || currentType == TunnelType.SOAR_SSH) -> TunnelType.SOAR_SSH
             !useSsh && (currentType == TunnelType.DNSTT || currentType == TunnelType.DNSTT_SSH) -> TunnelType.DNSTT
             !useSsh && (currentType == TunnelType.NOIZDNS || currentType == TunnelType.NOIZDNS_SSH) -> TunnelType.NOIZDNS
-            !useSsh && (currentType == TunnelType.SLIPSTREAM || currentType == TunnelType.SLIPSTREAM_SSH) -> TunnelType.SLIPSTREAM
-            !useSsh && (currentType == TunnelType.NAIVE || currentType == TunnelType.NAIVE_SSH) -> TunnelType.NAIVE
-            !useSsh && (currentType == TunnelType.VAYDNS || currentType == TunnelType.VAYDNS_SSH) -> TunnelType.VAYDNS
-            !useSsh && (currentType == TunnelType.SOAR || currentType == TunnelType.SOAR_SSH) -> TunnelType.SOAR
             else -> currentType
         }
         _uiState.value = _uiState.value.copy(
@@ -643,7 +534,7 @@ class EditProfileViewModel @Inject constructor(
     fun updateDnsttPublicKey(publicKey: String) {
         // Validate in real-time but only show error if user has typed something
         val error = if (publicKey.isNotBlank()) {
-            if (_uiState.value.isSoarBased) SoarConfig.validatePublicKey(publicKey) else validateDnsttPublicKey(publicKey)
+            validateDnsttPublicKey(publicKey)
         } else {
             null
         }
@@ -696,13 +587,10 @@ class EditProfileViewModel @Inject constructor(
     }
 
     fun updateSoarCountry(country: String) {
-        _uiState.value = _uiState.value.copy(soarCountry = SoarConfig.normalizeCountry(country))
     }
 
     fun updateSoarDiscoveryList(list: String) {
         _uiState.value = _uiState.value.copy(
-            soarDiscoveryList = SoarConfig.normalizeDiscoveryList(list),
-            soarDiscoveryCustomError = null
         )
     }
 
@@ -711,7 +599,6 @@ class EditProfileViewModel @Inject constructor(
     }
 
     fun updateSoarTcpMode(mode: String) {
-        _uiState.value = _uiState.value.copy(soarTcpMode = SoarConfig.normalizeTcpMode(mode))
     }
 
     fun updateNaivePort(port: String) {
@@ -885,6 +772,19 @@ class EditProfileViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(sshPayload = payload)
     }
 
+
+    // No-ops for the removed types. The editor still renders their sections from
+    // shared layout code, and the flags that gate them are permanently false.
+    fun updateVaydnsRecordType(type: String) {}
+    fun updateVaydnsMaxQnameLen(len: Int) {}
+    fun updateVaydnsRps(value: String) {}
+    fun updateVaydnsIdleTimeout(value: String) {}
+    fun updateVaydnsKeepalive(value: String) {}
+    fun updateVaydnsUdpTimeout(value: String) {}
+    fun updateVaydnsMaxNumLabels(value: String) {}
+    fun updateVaydnsClientIdSize(value: String) {}
+    fun updateVaydnsDnsttCompat(enabled: Boolean) {}
+
     fun updateResolverMode(mode: ResolverMode) {
         _uiState.value = _uiState.value.copy(resolverMode = mode)
     }
@@ -893,311 +793,12 @@ class EditProfileViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(rrSpreadCount = count.coerceIn(1, 5))
     }
 
-    fun updateTorBridgeLines(lines: String) {
-        _uiState.value = _uiState.value.copy(
-            torBridgeLines = lines,
-            torBridgeLinesError = null,
-            torBridgeType = TorBridgeType.CUSTOM
-        )
-    }
-
-    fun selectTorBridgeType(type: TorBridgeType) {
-        val lines = when (type) {
-            TorBridgeType.SNOWFLAKE -> ""
-            TorBridgeType.DIRECT -> "DIRECT"
-            TorBridgeType.SNOWFLAKE_AMP -> "SNOWFLAKE_AMP"
-            TorBridgeType.OBFS4 -> DEFAULT_OBFS4_BRIDGES
-            TorBridgeType.MEEK_AZURE -> DEFAULT_MEEK_BRIDGE
-            TorBridgeType.SMART -> "SMART"
-            TorBridgeType.CUSTOM -> _uiState.value.torBridgeLines
-        }
-        _uiState.value = _uiState.value.copy(
-            torBridgeType = type,
-            torBridgeLines = lines,
-            torBridgeLinesError = null
-        )
-    }
-
-    fun requestBridges() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isRequestingBridges = true)
-            try {
-                val bridges = withContext(Dispatchers.IO) { fetchBridgesFromMoat() }
-                if (bridges.isNotEmpty()) {
-                    val lines = bridges.joinToString("\n")
-                    _uiState.value = _uiState.value.copy(
-                        isRequestingBridges = false,
-                        torBridgeType = TorBridgeType.CUSTOM,
-                        torBridgeLines = lines,
-                        torBridgeLinesError = null
-                    )
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        isRequestingBridges = false,
-                        error = "No bridges returned. Try Telegram or email instead."
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isRequestingBridges = false,
-                    error = "Could not fetch bridges: ${e.message ?: "connection failed"}. Try Telegram or email instead."
-                )
-            }
-        }
-    }
-
-    fun askTor() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAskingTor = true)
-            try {
-                val result = withContext(Dispatchers.IO) { fetchCircumventionSettings() }
-                if (result != null) {
-                    val (bridgeType, bridgeLines) = result
-                    _uiState.value = _uiState.value.copy(
-                        isAskingTor = false,
-                        torBridgeType = bridgeType,
-                        torBridgeLines = bridgeLines,
-                        torBridgeLinesError = null,
-                        error = null
-                    )
-                } else {
-                    // API unreachable — fall back to Snowflake (uses domain fronting, harder to block)
-                    _uiState.value = _uiState.value.copy(
-                        isAskingTor = false,
-                        torBridgeType = TorBridgeType.SNOWFLAKE,
-                        torBridgeLines = "",
-                        torBridgeLinesError = null,
-                        error = null
-                    )
-                }
-            } catch (e: Exception) {
-                // API unreachable — fall back to Snowflake (uses domain fronting, harder to block)
-                _uiState.value = _uiState.value.copy(
-                    isAskingTor = false,
-                    torBridgeType = TorBridgeType.SNOWFLAKE,
-                    torBridgeLines = "",
-                    torBridgeLinesError = null,
-                    error = null
-                )
-            }
-        }
-    }
-
-    private fun fetchCircumventionSettings(): Pair<TorBridgeType, String>? {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-
-        val jsonMediaType = "application/vnd.api+json".toMediaType()
-        val requestJson = """{"country":"ir","transports":["webtunnel","snowflake","obfs4","meek_lite"]}"""
-
-        // Try direct request first
-        try {
-            val body = requestJson.toRequestBody(jsonMediaType)
-            val request = Request.Builder()
-                .url("$MOAT_BASE_URL/$MOAT_SETTINGS_PATH")
-                .post(body)
-                .header("Content-Type", "application/vnd.api+json")
-                .build()
-            client.newCall(request).execute().use { response ->
-                val result = parseSettingsResponse(response)
-                if (result != null) return result
-            }
-        } catch (_: Exception) {
-            // Direct request failed (likely blocked), try domain fronting
-        }
-
-        // Fallback: try domain fronting via multiple CDNs
-        for (front in MOAT_FRONT_DOMAINS) {
-            try {
-                val body = requestJson.toRequestBody(jsonMediaType)
-                val frontedRequest = Request.Builder()
-                    .url("https://$front/moat/$MOAT_SETTINGS_PATH")
-                    .post(body)
-                    .header("Host", MOAT_HOST)
-                    .header("Content-Type", "application/vnd.api+json")
-                    .build()
-                client.newCall(frontedRequest).execute().use { response ->
-                    val result = parseSettingsResponse(response)
-                    if (result != null) return result
-                }
-            } catch (_: Exception) {
-                // This front domain failed, try next
-            }
-        }
-        return null
-    }
-
-    private fun parseSettingsResponse(response: okhttp3.Response): Pair<TorBridgeType, String>? {
-        // 404 means no bridges needed for this country
-        if (response.code == 404) {
-            return Pair(TorBridgeType.DIRECT, "DIRECT")
-        }
-
-        if (!response.isSuccessful) return null
-
-        val bodyStr = response.body?.string() ?: return null
-        val json = JSONObject(bodyStr)
-        val settings = json.optJSONArray("settings") ?: return null
-        if (settings.length() == 0) {
-            // Empty settings = no bridges needed
-            return Pair(TorBridgeType.DIRECT, "DIRECT")
-        }
-
-        val first = settings.getJSONObject(0)
-        val bridges = first.optJSONObject("bridges") ?: return null
-        val type = bridges.optString("type", "")
-        val source = bridges.optString("source", "")
-        val bridgeStrings = bridges.optJSONArray("bridge_strings")
-
-        return when (type) {
-            "snowflake" -> Pair(TorBridgeType.SNOWFLAKE, "")
-            "obfs4", "webtunnel" -> {
-                if (source == "bridgedb" && bridgeStrings != null && bridgeStrings.length() > 0) {
-                    val lines = (0 until bridgeStrings.length()).joinToString("\n") {
-                        bridgeStrings.getString(it)
-                    }
-                    Pair(TorBridgeType.CUSTOM, lines)
-                } else if (type == "obfs4") {
-                    Pair(TorBridgeType.OBFS4, DEFAULT_OBFS4_BRIDGES)
-                } else {
-                    null
-                }
-            }
-            "meek_lite" -> Pair(TorBridgeType.MEEK_AZURE, DEFAULT_MEEK_BRIDGE)
-            else -> null
-        }
-    }
-
-    private fun fetchBridgesFromMoat(): List<String> {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-
-        val allBridges = mutableListOf<String>()
-
-        // 1. Try /circumvention/settings for webtunnel bridges (not in /builtin)
-        val settingsBridges = fetchSettingsBridgeLines(client)
-        if (settingsBridges != null) allBridges.addAll(settingsBridges)
-
-        // 2. Try /circumvention/builtin for snowflake + obfs4
-        val builtinBridges = fetchBuiltinBridgeLines(client)
-        if (builtinBridges != null) allBridges.addAll(builtinBridges)
-
-        // 3. Fallback: return built-in obfs4 bridges
-        if (allBridges.isEmpty()) {
-            return DEFAULT_OBFS4_BRIDGES.lines().filter { it.isNotBlank() }
-        }
-        return allBridges
-    }
-
-    private fun fetchBuiltinBridgeLines(client: OkHttpClient): List<String>? {
-        // Try direct
-        try {
-            val request = Request.Builder()
-                .url("$MOAT_BASE_URL/$MOAT_BUILTIN_PATH")
-                .get()
-                .build()
-            val bridges = executeBuiltinRequest(client, request)
-            if (bridges.isNotEmpty()) return bridges
-        } catch (_: Exception) {}
-
-        // Try domain fronting
-        for (front in MOAT_FRONT_DOMAINS) {
-            try {
-                val request = Request.Builder()
-                    .url("https://$front/moat/$MOAT_BUILTIN_PATH")
-                    .header("Host", MOAT_HOST)
-                    .get()
-                    .build()
-                val bridges = executeBuiltinRequest(client, request)
-                if (bridges.isNotEmpty()) return bridges
-            } catch (_: Exception) {}
-        }
-        return null
-    }
-
-    private fun fetchSettingsBridgeLines(client: OkHttpClient): List<String>? {
-        val jsonMediaType = "application/vnd.api+json".toMediaType()
-        val requestJson = """{"country":"ir","transports":["webtunnel"]}"""
-
-        // Try direct
-        try {
-            val body = requestJson.toRequestBody(jsonMediaType)
-            val request = Request.Builder()
-                .url("$MOAT_BASE_URL/$MOAT_SETTINGS_PATH")
-                .post(body)
-                .header("Content-Type", "application/vnd.api+json")
-                .build()
-            val lines = parseSettingsBridgeLines(client, request)
-            if (lines != null) return lines
-        } catch (_: Exception) {}
-
-        // Try domain fronting
-        for (front in MOAT_FRONT_DOMAINS) {
-            try {
-                val body = requestJson.toRequestBody(jsonMediaType)
-                val request = Request.Builder()
-                    .url("https://$front/moat/$MOAT_SETTINGS_PATH")
-                    .post(body)
-                    .header("Host", MOAT_HOST)
-                    .header("Content-Type", "application/vnd.api+json")
-                    .build()
-                val lines = parseSettingsBridgeLines(client, request)
-                if (lines != null) return lines
-            } catch (_: Exception) {}
-        }
-        return null
-    }
-
-    private fun parseSettingsBridgeLines(client: OkHttpClient, request: Request): List<String>? {
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful || response.code == 404) return null
-            val json = JSONObject(response.body?.string() ?: return null)
-            val settings = json.optJSONArray("settings") ?: return null
-            if (settings.length() == 0) return null
-
-            val first = settings.getJSONObject(0)
-            val bridges = first.optJSONObject("bridges") ?: return null
-            val source = bridges.optString("source", "")
-            val bridgeStrings = bridges.optJSONArray("bridge_strings")
-
-            if (source == "bridgedb" && bridgeStrings != null && bridgeStrings.length() > 0) {
-                return (0 until minOf(bridgeStrings.length(), BRIDGES_PER_TYPE)).map {
-                    bridgeStrings.getString(it)
-                }
-            }
-            return null
-        }
-    }
-
     /**
      * Parse /circumvention/builtin response.
      * Format: {"obfs4": ["obfs4 ...", ...], "snowflake": ["snowflake ...", ...], "webtunnel": [...]}
      * Takes up to 2 bridges from each type, priority: webtunnel > obfs4 > meek
      * (snowflake excluded — uses Go library PT, not lyrebird; already available as built-in type)
      */
-    private fun executeBuiltinRequest(client: OkHttpClient, request: Request): List<String> {
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw Exception("HTTP ${response.code}")
-            }
-            val json = JSONObject(response.body?.string() ?: throw Exception("Empty response"))
-
-            val bridges = mutableListOf<String>()
-            for (transport in listOf("webtunnel", "obfs4", "meek-azure", "meek")) {
-                val arr = json.optJSONArray(transport)
-                if (arr != null && arr.length() > 0) {
-                    for (i in 0 until minOf(arr.length(), BRIDGES_PER_TYPE)) {
-                        bridges.add(arr.getString(i))
-                    }
-                }
-            }
-            return bridges
-        }
-    }
 
     fun selectDohPreset(preset: DohServer) {
         _uiState.value = _uiState.value.copy(
@@ -1443,7 +1044,7 @@ class EditProfileViewModel @Inject constructor(
             hasError = true
         }
 
-        val skipDomain = state.tunnelType == TunnelType.DOH || state.tunnelType == TunnelType.SNOWFLAKE || state.isVless
+        val skipDomain = state.tunnelType == TunnelType.DOH || state.isVless
         if (!skipDomain && state.domain.isBlank()) {
             _uiState.value = _uiState.value.copy(domainError = "Domain is required")
             hasError = true
@@ -1457,7 +1058,7 @@ class EditProfileViewModel @Inject constructor(
 
         // DoH URL validation (DOH tunnel type or DNSTT with DoH transport)
         val needsDohUrl = state.tunnelType == TunnelType.DOH ||
-                (state.isDnsttOrNoizOrVaydnsBased && state.dnsTransport == DnsTransport.DOH)
+                (state.isDnsttOrNoizBased && state.dnsTransport == DnsTransport.DOH)
         if (needsDohUrl) {
             if (state.dohUrl.isBlank()) {
                 _uiState.value = _uiState.value.copy(dohUrlError = "DoH server URL is required")
@@ -1471,8 +1072,8 @@ class EditProfileViewModel @Inject constructor(
         // Resolver validation — skip when saving for scanner since the whole point
         // is to find resolvers. Also skip for tunnel types that don't need resolvers.
         val skipResolvers = forScanner || state.tunnelType == TunnelType.SSH || state.tunnelType == TunnelType.DOH ||
-                state.tunnelType == TunnelType.SNOWFLAKE || state.isNaiveBased || state.isSocks5 || state.isProxyBased ||
-                (state.isDnsttOrNoizOrVaydnsBased && state.dnsTransport == DnsTransport.DOH) ||
+                state.isSocks5 || state.isProxyBased ||
+                (state.isDnsttOrNoizBased && state.dnsTransport == DnsTransport.DOH) ||
                 (state.resolversHidden && !state.useCustomResolver) ||
                 // Soar can run on discovered resolvers alone
                 (state.isSoarBased && state.soarDiscovery && state.resolvers.isBlank())
@@ -1493,20 +1094,6 @@ class EditProfileViewModel @Inject constructor(
         // It's saved whenever it's the selected list, so check it with discovery
         // off too (an empty list is fine then). The field is hidden while discovery
         // is off, so also flag it under the switch.
-        if (state.isSoarBased && state.soarDiscoveryList == SoarConfig.LIST_CUSTOM &&
-            !state.soarDiscoveryCustomHidden &&
-            (state.soarDiscovery || state.soarDiscoveryCustom.isNotBlank())
-        ) {
-            SoarConfig.validateCandidates(state.soarDiscoveryCustom)?.let {
-                _uiState.value = _uiState.value.copy(
-                    soarDiscoveryCustomError = it,
-                    soarDiscoveryError = if (state.soarDiscovery) null else
-                        "The custom discovery list has an error: turn on discovery to fix it"
-                )
-                hasError = true
-            }
-        }
-
         // Soar needs a resolver or discovery. The resolver check above skips hidden
         // resolvers, and a locked profile's hidden list can be empty.
         if (!forScanner && state.isSoarBased && !state.soarDiscovery &&
@@ -1517,7 +1104,7 @@ class EditProfileViewModel @Inject constructor(
         }
 
         // DNSTT/NoizDNS-specific validation
-        if (state.isDnsttOrNoizOrVaydnsBased) {
+        if (state.isDnsttOrNoizBased) {
             val publicKeyError = validateDnsttPublicKey(state.dnsttPublicKey)
             if (publicKeyError != null) {
                 _uiState.value = _uiState.value.copy(dnsttPublicKeyError = publicKeyError)
@@ -1527,17 +1114,9 @@ class EditProfileViewModel @Inject constructor(
 
         // Soar: Ed25519 server key (base64 or hex)
         if (state.isSoarBased) {
-            val publicKeyError = SoarConfig.validatePublicKey(state.dnsttPublicKey)
+            val publicKeyError = validateDnsttPublicKey(state.dnsttPublicKey)
             if (publicKeyError != null) {
                 _uiState.value = _uiState.value.copy(dnsttPublicKeyError = publicKeyError)
-                hasError = true
-            }
-        }
-
-        // Tor bridge line validation (Custom bridge type requires non-empty lines)
-        if (state.tunnelType == TunnelType.SNOWFLAKE && state.torBridgeType == TorBridgeType.CUSTOM) {
-            if (state.torBridgeLines.isBlank()) {
-                _uiState.value = _uiState.value.copy(torBridgeLinesError = "Bridge lines are required")
                 hasError = true
             }
         }
@@ -1620,25 +1199,8 @@ class EditProfileViewModel @Inject constructor(
             }
         }
 
-        // NaiveProxy validation (NAIVE_SSH and NAIVE tunnel types)
-        if (state.isNaiveBased) {
-            val naivePort = state.naivePort.toIntOrNull()
-            if (naivePort == null || naivePort !in 1..65535) {
-                _uiState.value = _uiState.value.copy(naivePortError = "Port must be between 1 and 65535")
-                hasError = true
-            }
-            if (state.naiveUsername.isBlank()) {
-                _uiState.value = _uiState.value.copy(naiveUsernameError = "Proxy username is required")
-                hasError = true
-            }
-            if (state.naivePassword.isBlank()) {
-                _uiState.value = _uiState.value.copy(naivePasswordError = "Proxy password is required")
-                hasError = true
-            }
-        }
-
-        // SSH validation (SSH-only, DNSTT+SSH, NoizDNS+SSH, Slipstream+SSH, and NAIVE_SSH tunnel types)
-        if (state.tunnelType == TunnelType.SSH || state.tunnelType == TunnelType.DNSTT_SSH || state.tunnelType == TunnelType.NOIZDNS_SSH || state.tunnelType == TunnelType.SLIPSTREAM_SSH || state.tunnelType == TunnelType.NAIVE_SSH || state.tunnelType == TunnelType.SOAR_SSH) {
+        // SSH validation (SSH-only, DNSTT+SSH, NoizDNS+SSH)
+        if (state.tunnelType == TunnelType.SSH || state.tunnelType == TunnelType.DNSTT_SSH || state.tunnelType == TunnelType.NOIZDNS_SSH) {
             if (state.sshUsername.isBlank()) {
                 _uiState.value = _uiState.value.copy(sshUsernameError = "SSH username is required")
                 hasError = true
@@ -1659,8 +1221,8 @@ class EditProfileViewModel @Inject constructor(
             }
         }
 
-        // SSH port validation (SSH-only, DNSTT+SSH, NoizDNS+SSH, Slipstream+SSH, and NAIVE_SSH)
-        if (state.tunnelType == TunnelType.SSH || state.tunnelType == TunnelType.DNSTT_SSH || state.tunnelType == TunnelType.NOIZDNS_SSH || state.tunnelType == TunnelType.SLIPSTREAM_SSH || state.tunnelType == TunnelType.NAIVE_SSH || state.tunnelType == TunnelType.SOAR_SSH) {
+        // SSH port validation (SSH-only, DNSTT+SSH, NoizDNS+SSH)
+        if (state.tunnelType == TunnelType.SSH || state.tunnelType == TunnelType.DNSTT_SSH || state.tunnelType == TunnelType.NOIZDNS_SSH) {
             val sshPort = state.sshPort.toIntOrNull()
             if (sshPort == null || sshPort !in 1..65535) {
                 _uiState.value = _uiState.value.copy(sshPortError = "Port must be between 1 and 65535")
@@ -1716,19 +1278,15 @@ class EditProfileViewModel @Inject constructor(
                     sshPassword = if (state.useSsh && state.sshAuthType == SshAuthType.PASSWORD) state.sshPassword else "",
                     sshPort = state.sshPort.toIntOrNull() ?: 22,
                     sshHost = "127.0.0.1",
-                    dohUrl = if (state.isDoh || (state.isDnsttOrNoizOrVaydnsBased && state.dnsTransport == DnsTransport.DOH)) state.dohUrl.trim() else "",
-                    dnsTransport = if (state.isDnsttOrNoizOrVaydnsBased) state.dnsTransport else DnsTransport.UDP,
+                    dohUrl = if (state.isDoh || (state.isDnsttOrNoizBased && state.dnsTransport == DnsTransport.DOH)) state.dohUrl.trim() else "",
+                    dnsTransport = if (state.isDnsttOrNoizBased) state.dnsTransport else DnsTransport.UDP,
                     sshAuthType = if (state.useSsh) state.sshAuthType else SshAuthType.PASSWORD,
                     sshPrivateKey = if (state.useSsh && state.sshAuthType == SshAuthType.KEY) state.sshPrivateKey else "",
                     sshKeyPassphrase = if (state.useSsh && state.sshAuthType == SshAuthType.KEY) state.sshKeyPassphrase else "",
-                    torBridgeLines = if (state.isSnowflake) state.torBridgeLines.trim() else "",
                     dnsttAuthoritative = if (state.isDnsttOrNoizBased) state.dnsttAuthoritative else false,
                     noizdnsStealth = if (state.isNoizdnsBased) state.noizdnsStealth else false,
-                    dnsAutoTune = if (state.isDnsttOrNoizOrVaydnsBased) state.dnsAutoTune else false,
-                    dnsPayloadSize = if (state.isDnsttOrNoizOrVaydnsBased) state.dnsPayloadSize else 0,
-                    naivePort = if (state.isNaiveBased) (state.naivePort.toIntOrNull() ?: 443) else 443,
-                    naiveUsername = if (state.isNaiveBased) state.naiveUsername.trim() else "",
-                    naivePassword = if (state.isNaiveBased) state.naivePassword else "",
+                    dnsAutoTune = if (state.isDnsttOrNoizBased) state.dnsAutoTune else false,
+                    dnsPayloadSize = if (state.isDnsttOrNoizBased) state.dnsPayloadSize else 0,
                     sortOrder = state.sortOrder,
                     isPinned = state.isPinned,
                     isLocked = state.isLocked,
@@ -1739,15 +1297,6 @@ class EditProfileViewModel @Inject constructor(
                     resolversHidden = state.resolversHidden,
                     defaultResolvers = state.defaultResolversList,
                     socks5ServerPort = if (state.isSocks5) (state.socks5ServerPort.toIntOrNull() ?: 1080) else 1080,
-                    vaydnsDnsttCompat = if (state.isVaydnsBased) state.vaydnsDnsttCompat else false,
-                    vaydnsRecordType = if (state.isVaydnsBased) state.vaydnsRecordType else "txt",
-                    vaydnsMaxQnameLen = if (state.isVaydnsBased) state.vaydnsMaxQnameLen else 101,
-                    vaydnsRps = if (state.isVaydnsBased) (state.vaydnsRps.toDoubleOrNull() ?: 0.0) else 0.0,
-                    vaydnsIdleTimeout = if (state.isVaydnsBased) (state.vaydnsIdleTimeout.toIntOrNull() ?: 0) else 0,
-                    vaydnsKeepalive = if (state.isVaydnsBased) (state.vaydnsKeepalive.toIntOrNull() ?: 0) else 0,
-                    vaydnsUdpTimeout = if (state.isVaydnsBased) (state.vaydnsUdpTimeout.toIntOrNull() ?: 0) else 0,
-                    vaydnsMaxNumLabels = if (state.isVaydnsBased) (state.vaydnsMaxNumLabels.toIntOrNull() ?: 0) else 0,
-                    vaydnsClientIdSize = if (state.isVaydnsBased) (state.vaydnsClientIdSize.toIntOrNull() ?: 0) else 0,
                     sshTlsEnabled = if (state.isSshOnly && state.sshTransport == SshTransport.DIRECT) state.sshTlsEnabled else false,
                     sshTlsSni = if (state.isSshOnly) state.sshTlsSni.trim() else "",
                     sshHttpProxyHost = if (state.isSshOnly && state.sshTransport == SshTransport.HTTP_PROXY) state.sshHttpProxyHost.trim() else "",
@@ -1797,14 +1346,6 @@ class EditProfileViewModel @Inject constructor(
                     trojanWsPath = if (state.isTrojan) state.trojanWsPath.ifBlank { "/" } else "/",
                     trojanSni = if (state.isTrojan) state.trojanSni.trim() else "",
                     trojanAllowInsecure = if (state.isTrojan) state.trojanAllowInsecure else true,
-                    soarDiscovery = if (state.isSoarBased) state.soarDiscovery else false,
-                    soarCountry = if (state.isSoarBased) state.soarCountry else "",
-                    soarDiscoveryList = if (state.isSoarBased) state.soarDiscoveryList else SoarConfig.LIST_SOAR,
-                    // Kept only while it's the selected list
-                    soarDiscoveryCustom = if (state.isSoarBased && state.soarDiscoveryList == SoarConfig.LIST_CUSTOM) {
-                        SoarConfig.normalizeCandidates(state.soarDiscoveryCustom)
-                    } else "",
-                    soarTcpMode = if (state.isSoarBased) state.soarTcpMode else SoarConfig.TCP_AUTO
                 )
 
                 val savedId = saveProfileUseCase(profile)
@@ -1888,9 +1429,7 @@ class EditProfileViewModel @Inject constructor(
      */
     private fun validateDomain(domain: String, tunnelType: TunnelType): String? {
         val isDnsTunnel = tunnelType == TunnelType.DNSTT || tunnelType == TunnelType.DNSTT_SSH ||
-                tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH ||
-                tunnelType == TunnelType.SLIPSTREAM || tunnelType == TunnelType.SLIPSTREAM_SSH ||
-                tunnelType == TunnelType.SOAR || tunnelType == TunnelType.SOAR_SSH
+                tunnelType == TunnelType.NOIZDNS || tunnelType == TunnelType.NOIZDNS_SSH
 
         // SSH accepts hostnames and IPs — no DNS domain validation needed
         if (!isDnsTunnel) return null
@@ -1968,49 +1507,8 @@ class EditProfileViewModel @Inject constructor(
 
     companion object {
         const val MAX_RESOLVERS = 10
-        private const val BRIDGES_PER_TYPE = 2
 
-        // Moat API (Tor bridge distribution)
-        private const val MOAT_HOST = "bridges.torproject.org"
-        private const val MOAT_BASE_URL = "https://$MOAT_HOST/moat"
-        private const val MOAT_BUILTIN_PATH = "circumvention/builtin"
-        private const val MOAT_SETTINGS_PATH = "circumvention/settings"
-        private const val MOAT_FRONT_DOMAIN = "ajax.aspnetcdn.com"
-        private val MOAT_FRONT_DOMAINS = listOf(
-            "ajax.aspnetcdn.com",       // Azure CDN
-            "cdn.jsdelivr.net",          // Fastly CDN
-        )
 
-        // Built-in obfs4 bridges (from Tor Project's /circumvention/builtin API)
-        val DEFAULT_OBFS4_BRIDGES = """
-            obfs4 51.222.13.177:80 5EDAC3B810E12B01F6FD8050D2FD3E277B289A08 cert=2uplIpLQ0q9+0qMFrK5pkaYRDOe460LL9WHBvatgkuRr/SL31wBOEupaMMJ6koRE6Ld0ew iat-mode=0
-            obfs4 37.218.245.14:38224 D9A82D2F9C2F65A18407B1D2B764F130847F8B5D cert=bjRaMrr1BRiAW8IE9U5z27fQaYgOhX1UCmOpg2pFpoMvo6ZgQMzLsaTzzQNTlm7hNcb+Sg iat-mode=0
-            obfs4 45.145.95.6:27015 C5B7CD6946FF10C5B3E89691A7D3F2C122D2117C cert=TD7PbUO0/0k6xYHMPW3vJxICfkMZNdkRrb63Zhl5j9dW3iRGiCx0A7mPhe5T2EDzQ35+Zw iat-mode=0
-            obfs4 209.148.46.65:443 74FAD13168806246602538555B5521A0383A1875 cert=ssH+9rP8dG2NLDN2XuFw63hIO/9MNNinLmxQDpVa+7kTOa9/m+tGWT1SmSYpQ9uTBGa6Hw iat-mode=0
-            obfs4 146.57.248.225:22 10A6CD36A537FCE513A322361547444B393989F0 cert=K1gDtDAIcUfeLqbstggjIw2rtgIKqdIhUlHp82XRqNSq/mtAjp1BIC9vHKJ2FAEpGssTPw iat-mode=0
-            obfs4 212.83.43.95:443 BFE712113A72899AD685764B211FACD30FF52C31 cert=ayq0XzCwhpdysn5o0EyDUbmSOx3X/oTEbzDMvczHOdBJKlvIdHHLJGkZARtT4dcBFArPPg iat-mode=1
-            obfs4 212.83.43.74:443 39562501228A4D5E27FCA4C0C81A01EE23AE3EE4 cert=PBwr+S8JTVZo6MPdHnkTwXJPILWADLqfMGoVvhZClMq/Urndyd42BwX9YFJHZnBB3H0XCw iat-mode=1
-        """.trimIndent()
-
-        // Built-in meek_lite bridge (CDN77 domain fronting, from Tor Browser defaults — Bug 41508)
-        const val DEFAULT_MEEK_BRIDGE = "meek_lite 192.0.2.20:80 url=https://1603026938.rsc.cdn77.org front=www.phpmyadmin.net utls=HelloRandomizedALPN"
-
-        /**
-         * Detect the bridge type from stored bridge lines (for loading existing profiles).
-         */
-        fun detectBridgeType(torBridgeLines: String): TorBridgeType {
-            if (torBridgeLines.isBlank()) return TorBridgeType.SNOWFLAKE
-            // Check sentinel values first (all-caps single words)
-            val trimmed = torBridgeLines.trim()
-            return when (trimmed) {
-                "DIRECT" -> TorBridgeType.DIRECT
-                "SNOWFLAKE_AMP" -> TorBridgeType.SNOWFLAKE_AMP
-                "SMART" -> TorBridgeType.SMART
-                DEFAULT_OBFS4_BRIDGES -> TorBridgeType.OBFS4
-                DEFAULT_MEEK_BRIDGE -> TorBridgeType.MEEK_AZURE
-                else -> TorBridgeType.CUSTOM
-            }
-        }
     }
 
     private fun validateSingleResolver(resolver: String): String? {

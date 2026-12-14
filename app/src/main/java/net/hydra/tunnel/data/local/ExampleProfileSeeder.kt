@@ -1,5 +1,6 @@
 package net.hydra.tunnel.data.local
 
+import android.content.Context
 import android.util.Log
 import net.hydra.tunnel.domain.model.DnsResolver
 import net.hydra.tunnel.domain.model.ResolverMode
@@ -7,45 +8,107 @@ import net.hydra.tunnel.domain.model.ServerProfile
 import net.hydra.tunnel.domain.model.SshAuthType
 import net.hydra.tunnel.domain.model.TunnelType
 import net.hydra.tunnel.domain.repository.ProfileRepository
+import net.hydra.tunnel.util.HcDecoder
 import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 import javax.inject.Singleton
 
 /**
- * The example profile that ships with the app.
+ * The example profiles that ship with the app.
  *
- * It exists so a fresh install has something that actually connects, rather
- * than an empty list and a guess at what the fields mean. Because of that it
- * cannot be deleted: [net.hydra.tunnel.domain.usecase.DeleteProfileUseCase]
- * refuses, and the UI hides the action.
+ * They exist so a fresh install has something that actually connects, rather
+ * than an empty list and a guess at what the fields mean. Because of that they
+ * cannot be deleted or edited: [net.hydra.tunnel.domain.usecase.DeleteProfileUseCase]
+ * refuses, and the UI hides the actions.
  *
- * The seed is idempotent — it looks for a profile marked `isExample` and only
- * inserts when there is none, so a user who edits the example's fields keeps
- * their edit instead of being overwritten on the next launch.
+ * Two sources:
+ *  - [EXAMPLES]: profiles written out in code
+ *  - `assets/examples/` .hc files: real config files, decoded with [HcDecoder]
+ *
+ * Seeding is idempotent and adds only what is missing by name, so an install
+ * from an older build receives a newly added example while the ones the user
+ * already has keep their ids. A fixed `SEED_VERSION = 1` marker would leave
+ * every existing install without the second example forever — that is the bug
+ * this shape avoids.
  */
 @Singleton
 class ExampleProfileSeeder @Inject constructor(
     private val profileRepository: ProfileRepository
 ) {
 
+    private var appContext: Context? = null
+
+    /** Set once from the Application so asset examples can be read. */
+    fun attach(context: Context) {
+        appContext = context.applicationContext
+    }
+
     suspend fun seedIfMissing() {
         val existing = profileRepository.getAllProfiles().first()
-        if (existing.any { it.isExample }) {
-            Log.d(TAG, "Example profile already present, not reseeding")
-            return
+        val existingExamples = existing.filter { it.isExample }
+        val presentNames = existingExamples.map { it.name }.toMutableSet()
+
+        val candidates = EXAMPLES + decodeAssetExamples()
+        var seeded = 0
+
+        for (profile in candidates) {
+            if (profile.name in presentNames) continue
+            runCatching { profileRepository.saveProfile(profile) }
+                .onSuccess { id ->
+                    profileRepository.updateProfile(profile.copy(id = id, isExample = true))
+                    presentNames += profile.name
+                    seeded++
+                    Log.i(TAG, "Seeded example '${profile.name}' (id=$id)")
+                }
+                .onFailure { Log.w(TAG, "Could not seed '${profile.name}': ${it.message}") }
         }
 
-        val result = runCatching { profileRepository.saveProfile(EXAMPLE) }
-        result
-            .onSuccess { id ->
-                profileRepository.updateProfile(EXAMPLE.copy(id = id, isExample = true))
-                Log.i(TAG, "Seeded example profile (id=$id)")
+        if (seeded == 0) {
+            Log.d(TAG, "All ${existingExamples.size} example profiles already present")
+        } else {
+            Log.i(TAG, "Seeded $seeded example profile(s), version $SEED_VERSION")
+        }
+    }
+
+    /**
+     * Reads every .hc file in `assets/examples/`, decodes each, and returns the profiles.
+     * A failure is logged and skipped: a broken sample must not stop the app
+     * from starting or block the other examples.
+     */
+    private fun decodeAssetExamples(): List<ServerProfile> {
+        val ctx = appContext ?: return emptyList()
+        val out = mutableListOf<ServerProfile>()
+        val names = runCatching {
+            ctx.assets.list(ASSET_DIR)?.filter { it.endsWith(".hc", ignoreCase = true) }.orEmpty()
+        }.getOrDefault(emptyList())
+
+        for (file in names) {
+            val bytes = runCatching {
+                ctx.assets.open("$ASSET_DIR/$file").use { it.readBytes() }
+            }.getOrElse {
+                Log.w(TAG, "Cannot read asset $file: ${it.message}")
+                continue
             }
-            .onFailure { Log.w(TAG, "Could not seed example profile: ${it.message}") }
+            when (val result = HcDecoder.decode(bytes, file)) {
+                is HcDecoder.Result.Success -> {
+                    result.profiles.forEach { out += it.copy(isExample = true) }
+                    Log.i(TAG, "$file decoded into ${result.profiles.size} profile(s)")
+                }
+                is HcDecoder.Result.Failure -> Log.w(TAG, "$file not imported: ${result.message}")
+            }
+        }
+        return out
     }
 
     companion object {
         private const val TAG = "ExampleProfileSeeder"
+        private const val ASSET_DIR = "examples"
+
+        /**
+         * Bump when [EXAMPLES] or `assets/examples/` changes, so the log says
+         * which generation of examples an install carries.
+         */
+        const val SEED_VERSION = 2
 
         /**
          * A DNS tunnel to SlowDNS, then SSH inside it.
@@ -68,5 +131,8 @@ class ExampleProfileSeeder @Inject constructor(
             resolverMode = ResolverMode.FANOUT,
             isExample = true
         )
+
+        /** In-code examples. Asset-decoded ones are appended at seed time. */
+        val EXAMPLES: List<ServerProfile> = listOf(EXAMPLE)
     }
 }

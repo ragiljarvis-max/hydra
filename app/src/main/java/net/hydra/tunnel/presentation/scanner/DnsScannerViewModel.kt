@@ -26,10 +26,8 @@ import net.hydra.tunnel.domain.repository.ResolverScannerRepository
 import net.hydra.tunnel.domain.repository.VpnRepository
 import java.util.concurrent.atomic.AtomicInteger
 import net.hydra.tunnel.tunnel.DnsttBridge
-import net.hydra.tunnel.tunnel.VaydnsBridge
 import net.hydra.tunnel.tunnel.DomainRouter
 import net.hydra.tunnel.tunnel.GeoBypassCountry
-import net.hydra.tunnel.tunnel.SlipstreamBridge
 import com.google.gson.Gson
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -127,10 +125,8 @@ data class DnsScannerUiState(
         const val MAX_SELECTED_RESOLVERS = 8
         const val MAX_SAMPLE_COUNT = 100_000
         private val E2E_SUPPORTED_TUNNEL_TYPES = setOf(
-            TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH,
             TunnelType.DNSTT, TunnelType.DNSTT_SSH,
-            TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH,
-            TunnelType.VAYDNS, TunnelType.VAYDNS_SSH
+            TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH
         )
         // Reserved for tunnel types where DNS tunnel compatibility scores are irrelevant.
         // Currently empty — all supported tunnel types use DNS encoding.
@@ -3286,16 +3282,9 @@ class DnsScannerViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 when (profile.tunnelType) {
-                    TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH -> {
-                        SlipstreamBridge.stopClient()
-                        SlipstreamBridge.proxyOnlyMode = false
-                    }
                     TunnelType.DNSTT, TunnelType.DNSTT_SSH,
                     TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH -> {
                         DnsttBridge.stopClient()
-                    }
-                    TunnelType.VAYDNS, TunnelType.VAYDNS_SSH -> {
-                        VaydnsBridge.stopClient()
                     }
                     else -> {}
                 }
@@ -3411,16 +3400,9 @@ class DnsScannerViewModel @Inject constructor(
                 if (!scanActive && tunnelType != null) {
                     try {
                         when (tunnelType) {
-                            TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH -> {
-                                SlipstreamBridge.stopClient()
-                                SlipstreamBridge.proxyOnlyMode = false
-                            }
                             TunnelType.DNSTT, TunnelType.DNSTT_SSH,
                             TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH -> {
                                 DnsttBridge.stopClient()
-                            }
-                            TunnelType.VAYDNS, TunnelType.VAYDNS_SSH -> {
-                                VaydnsBridge.stopClient()
                             }
                             else -> {}
                         }

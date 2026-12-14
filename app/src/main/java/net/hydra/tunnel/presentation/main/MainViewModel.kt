@@ -14,7 +14,6 @@ import net.hydra.tunnel.domain.model.ProfileChain
 import net.hydra.tunnel.domain.model.ServerProfile
 import net.hydra.tunnel.domain.model.TrafficStats
 import net.hydra.tunnel.domain.model.TunnelType
-import net.hydra.tunnel.domain.model.isAvailable
 import net.hydra.tunnel.domain.model.E2eTestResult
 import net.hydra.tunnel.domain.repository.ChainRepository
 import net.hydra.tunnel.domain.repository.ProfileRepository
@@ -27,7 +26,6 @@ import net.hydra.tunnel.domain.usecase.GetProfilesUseCase
 import net.hydra.tunnel.domain.usecase.SaveProfileUseCase
 import net.hydra.tunnel.domain.usecase.SetActiveProfileUseCase
 import net.hydra.tunnel.service.VpnConnectionManager
-import net.hydra.tunnel.tunnel.SnowflakeBridge
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,7 +58,6 @@ data class MainUiState(
     val activeChain: ProfileChain? = null,
     val proxyOnlyMode: Boolean = false,
     val debugLogging: Boolean = false,
-    val snowflakeBootstrapProgress: Int = -1,
     // Profile list state
     val profiles: List<ServerProfile> = emptyList(),
     val chains: List<ProfileChain> = emptyList(),
@@ -157,7 +154,6 @@ class MainViewModel @Inject constructor(
                     error = if (state is ConnectionState.Error) state.message else _uiState.value.error
                 )
                 if (state is ConnectionState.Connecting) {
-                    startBootstrapPolling()
                 } else {
                     stopBootstrapPolling()
                 }
@@ -188,23 +184,9 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    private fun startBootstrapPolling() {
-        bootstrapPollingJob?.cancel()
-        bootstrapPollingJob = viewModelScope.launch {
-            while (true) {
-                val progress = SnowflakeBridge.torBootstrapProgress
-                _uiState.value = _uiState.value.copy(
-                    snowflakeBootstrapProgress = if (progress > 0) progress else -1
-                )
-                delay(500)
-            }
-        }
-    }
-
     private fun stopBootstrapPolling() {
         bootstrapPollingJob?.cancel()
         bootstrapPollingJob = null
-        _uiState.value = _uiState.value.copy(snowflakeBootstrapProgress = -1)
     }
 
     private fun startTrafficPolling() {
@@ -360,12 +342,6 @@ class MainViewModel @Inject constructor(
         }
         if (targetProfile.isExpired) {
             _uiState.value = _uiState.value.copy(error = "This profile has expired")
-            return
-        }
-        if (!targetProfile.tunnelType.isAvailable()) {
-            _uiState.value = _uiState.value.copy(
-                error = "${targetProfile.tunnelType.displayName} is not available in this edition"
-            )
             return
         }
         connectionManager.connect(targetProfile)
@@ -717,15 +693,10 @@ class MainViewModel @Inject constructor(
         /** Tunnel types that use DNS tunneling and support E2E testing */
         private val E2E_TUNNEL_TYPES = setOf(
             TunnelType.DNSTT, TunnelType.DNSTT_SSH,
-            TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH,
-            TunnelType.VAYDNS, TunnelType.VAYDNS_SSH,
-            TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH
+            TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH
         )
-        /** Tunnel types ping can't test: no server reachable over plain TCP, and no E2E probe
-         *  (Soar's server is only reachable through recursive resolvers). */
-        private val PING_UNSUPPORTED_TYPES = setOf(
-            TunnelType.SNOWFLAKE, TunnelType.SOAR, TunnelType.SOAR_SSH
-        )
+        /** Tunnel types ping can't test: no server reachable over plain TCP. */
+        private val PING_UNSUPPORTED_TYPES = emptySet<TunnelType>()
         private const val E2E_TEST_URL = "http://www.gstatic.com/generate_204"
         /** Per-resolver E2E test timeout. With HTTP verification removed and
          *  the warmup SOCKS5 CONNECT dropped, the only significant cost is
@@ -1028,8 +999,6 @@ class MainViewModel @Inject constructor(
     private fun getTcpTarget(profile: ServerProfile): Pair<String, Int>? {
         return when (profile.tunnelType) {
             TunnelType.SSH -> profile.domain to profile.sshPort
-            TunnelType.NAIVE_SSH -> profile.domain to profile.naivePort
-            TunnelType.NAIVE -> profile.domain to profile.naivePort
             TunnelType.DOH -> {
                 val host = try {
                     java.net.URL(profile.dohUrl).host

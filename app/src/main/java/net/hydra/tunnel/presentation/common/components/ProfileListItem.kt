@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import net.hydra.tunnel.domain.model.PingResult
 import net.hydra.tunnel.domain.model.ServerProfile
 import net.hydra.tunnel.domain.model.TunnelType
-import net.hydra.tunnel.domain.model.isAvailable
 import net.hydra.tunnel.presentation.profiles.EditProfileViewModel
 import net.hydra.tunnel.presentation.theme.ConnectedGreen
 import net.hydra.tunnel.presentation.theme.ConnectingOrange
@@ -156,20 +155,6 @@ fun ProfileListItem(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    if (!profile.tunnelType.isAvailable()) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Not available in Lite",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .background(
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
-                                    RoundedCornerShape(4.dp)
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
                     if (isConnected) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -228,7 +213,6 @@ fun ProfileListItem(
                         is PingResult.Success -> {
                             val isDnsTunneled = profile.tunnelType in listOf(
                                 TunnelType.DNSTT, TunnelType.DNSTT_SSH,
-                                TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH,
                                 TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH
                             )
                             val latencyColor = if (isDnsTunneled) {
@@ -286,9 +270,6 @@ fun ProfileListItem(
                             TunnelType.SSH -> "${profile.domain}:${profile.sshPort}"
                             TunnelType.DNSTT_SSH -> "${profile.domain} via SSH"
                             TunnelType.NOIZDNS_SSH -> "${profile.domain} via SSH"
-                            TunnelType.NAIVE_SSH -> "${profile.domain}:${profile.naivePort} via SSH"
-                            TunnelType.NAIVE -> "${profile.domain}:${profile.naivePort}"
-                            TunnelType.SNOWFLAKE -> "Tor Network"
                             else -> profile.domain
                         }
                     },
@@ -300,10 +281,7 @@ fun ProfileListItem(
 
                 // Detail line: tunnel type
                 Text(
-                    text = when (profile.tunnelType) {
-                        TunnelType.SNOWFLAKE -> EditProfileViewModel.detectBridgeType(profile.torBridgeLines).displayName
-                        else -> profile.tunnelType.displayName
-                    },
+                    text = profile.tunnelType.displayName,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

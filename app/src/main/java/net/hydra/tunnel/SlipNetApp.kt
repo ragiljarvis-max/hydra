@@ -33,11 +33,27 @@ class SlipNetApp : Application() {
         } catch (t: Throwable) {
             android.util.Log.e("SlipNetApp", "CrashHandler install failed: ${t.message}")
         }
+        // A SIGSEGV/SIGABRT in the Go (libgojni) or Rust (libslipstream)
+        // tunnel code kills the process before the Java handler above can
+        // run, which is why a DNSTT force close left no crash file at all.
+        // Installing the signal catcher here is the only way to get a report.
+        try {
+            net.hydra.tunnel.util.NativeCrashLogger.install(this)
+            // An earlier run may have died natively; copy that report to
+            // Download/hydra-crash/ so the user can actually find it.
+            net.hydra.tunnel.util.NativeCrashLogger.publishPendingReport(this)
+        } catch (t: Throwable) {
+            android.util.Log.e("SlipNetApp", "NativeCrashLogger install failed: ${t.message}")
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        // Asset-decoded examples are read through the app context; Hilt already
+        // built the seeder by now, so hand it the context instead of injecting
+        // Context into it (which would create a singleton holding a Context).
+        exampleProfileSeeder.attach(this)
         appScope.launch { preferencesDataStore.ensureProxyPortInitialized() }
         appScope.launch { exampleProfileSeeder.seedIfMissing() }
     }

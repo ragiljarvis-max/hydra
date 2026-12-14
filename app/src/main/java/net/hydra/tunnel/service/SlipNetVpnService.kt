@@ -27,26 +27,17 @@ import net.hydra.tunnel.tunnel.GeoBypassData
 import net.hydra.tunnel.data.repository.VpnRepositoryImpl
 import net.hydra.tunnel.domain.model.ConnectionState
 import net.hydra.tunnel.domain.model.TunnelType
-import net.hydra.tunnel.domain.model.isAvailable
 import net.hydra.tunnel.tunnel.DnsttBridge
 import net.hydra.tunnel.tunnel.DnsttSocksBridge
-import net.hydra.tunnel.tunnel.VaydnsBridge
 import net.hydra.tunnel.tunnel.DohBridge
 import net.hydra.tunnel.tunnel.HevSocks5Tunnel
 import net.hydra.tunnel.tunnel.HttpProxyServer
-import net.hydra.tunnel.tunnel.NaiveBridge
-import net.hydra.tunnel.tunnel.NaiveSocksBridge
 import net.hydra.tunnel.tunnel.RateLimiter
-import net.hydra.tunnel.tunnel.SlipstreamBridge
-import net.hydra.tunnel.tunnel.SlipstreamSocksBridge
-import net.hydra.tunnel.tunnel.SoarBridge
 import net.hydra.tunnel.tunnel.Socks5ProxyBridge
 import net.hydra.tunnel.tunnel.VlessBridge
 import net.hydra.tunnel.tunnel.VmessBridge
 import net.hydra.tunnel.tunnel.TrojanBridge
-import net.hydra.tunnel.tunnel.SnowflakeBridge
 import net.hydra.tunnel.tunnel.SshTunnelBridge
-import net.hydra.tunnel.tunnel.TorSocksBridge
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +71,6 @@ class SlipNetVpnService : VpnService() {
         private const val WAKELOCK_TIMEOUT_MS = 10 * 60 * 1000L  // 10 minutes (Chinese OEM ROMs kill indefinite WakeLocks)
         private const val WAKELOCK_RENEW_INTERVAL_MS = 9 * 60 * 1000L  // renew 1 min before expiry
         private const val HEALTH_CHECK_INTERVAL_MS = 15000L
-        private const val QUIC_DOWN_THRESHOLD = 2 // Reconnect after 2 checks (~30s) with QUIC down
         private const val SSH_PROBE_INTERVAL = 2 // Probe SSH session every 2 health checks (~30s)
         private const val DNS_POOL_DEAD_THRESHOLD = 3 // Warn after 3 consecutive checks (~45s) with all workers dead
         private const val DNS_POOL_DEAD_THRESHOLD_SOCKS = 2 // Faster warning for SOCKS profiles (~30s)
@@ -112,7 +102,7 @@ class SlipNetVpnService : VpnService() {
         private const val BOOT_RETRY_MAX_DELAY_MS = 30_000L
         private const val BOOT_RETRY_MAX_ATTEMPTS = 10
 
-        // SSH over tunnel (DNSTT/NoizDNS/Slipstream) retry count.
+        // SSH over tunnel (DNSTT/NoizDNS) retry count.
         // DNS tunnels can drop the first connection due to DPI or packet loss.
         private const val SSH_OVER_TUNNEL_RETRIES = 3
     }
@@ -136,7 +126,7 @@ class SlipNetVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var healthCheckJob: Job? = null
     private var currentProfileId: Long = -1
-    private var currentTunnelType: TunnelType = TunnelType.SLIPSTREAM
+    private var currentTunnelType: TunnelType = TunnelType.DNSTT
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkAddresses: Set<String> = emptySet()
@@ -173,7 +163,6 @@ class SlipNetVpnService : VpnService() {
     private var bootNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     // Health check state
-    private var quicDownChecks = 0
     private var healthCheckCount = 0
     private var dnsPoolDeadChecks = 0
     private var tunnelStallChecks = 0
@@ -324,16 +313,10 @@ class SlipNetVpnService : VpnService() {
                 try { HevSocks5Tunnel.stop() } catch (_: Exception) {}
                 try { DnsttSocksBridge.stop() } catch (_: Exception) {}
                 try { SshTunnelBridge.stopAll() } catch (_: Exception) {}
-                try { SlipstreamSocksBridge.stop() } catch (_: Exception) {}
-                try { NaiveSocksBridge.stop() } catch (_: Exception) {}
-                try { TorSocksBridge.stop() } catch (_: Exception) {}
                 try { Socks5ProxyBridge.stopAll() } catch (_: Exception) {}
                 try { DnsttBridge.stopClient() } catch (_: Exception) {}
-                try { VaydnsBridge.stopClient() } catch (_: Exception) {}
-                try { SoarBridge.stopClient() } catch (_: Exception) {}
-                try { SlipstreamBridge.stopClient() } catch (_: Exception) {}
                 // Give native threads extra time to fully release ports after stop.
-                // Both Go (DNSTT/VayDNS) and Rust (Slipstream) may take a moment to close listeners.
+                // The Go tunnels (DNSTT/NoizDNS) may take a moment to close listeners.
                 delay(300)
             }
 
@@ -364,6 +347,35 @@ class SlipNetVpnService : VpnService() {
             currentProfileId = profileId
             currentProfileName = profile.name
             isUserInitiatedDisconnect = false
+
+            // Record the attempt before any native call: a SIGABRT in the Go
+            // bridge wipes every in-memory field, so this file is the only
+            // evidence of which account and stage died. Credentials are
+            // masked inside SessionDetails.
+            try {
+                net.hydra.tunnel.util.SessionDetails.record(
+                    this@SlipNetVpnService,
+                    net.hydra.tunnel.util.SessionDetails.Snapshot(
+                        tunnelType = profile.tunnelType.name,
+                        profileName = profile.name,
+                        domain = profile.domain,
+                        resolvers = profile.resolvers.joinToString(",") { "${it.host}:${it.port}" },
+                        publicKey = profile.dnsttPublicKey,
+                        stage = "connect-start",
+                        sshHost = profile.sshHost,
+                        sshPort = profile.sshPort,
+                        sshUsername = profile.sshUsername,
+                        sshPassword = profile.sshPassword,
+                        socksUsername = profile.socksUsername ?: "",
+                        socksPassword = profile.socksPassword ?: "",
+                        resolverMode = profile.resolverMode.value
+                    )
+                )
+                net.hydra.tunnel.util.NetState.lastTunnelType = profile.tunnelType.name
+                net.hydra.tunnel.util.NetState.lastStage = "connect-start"
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not record session detail: ${t.message}")
+            }
 
             // Log connection summary before enabling redaction so it's visible for locked profiles
             if (profile.isLocked) {
@@ -444,19 +456,13 @@ class SlipNetVpnService : VpnService() {
                 val debug = preferencesDataStore.debugLogging.first()
                 SshTunnelBridge.debugLogging = debug
                 DohBridge.debugLogging = debug
-                SlipstreamSocksBridge.debugLogging = debug
                 DnsttSocksBridge.debugLogging = debug
-                NaiveSocksBridge.debugLogging = debug
-                TorSocksBridge.debugLogging = debug
                 HttpProxyServer.debugLogging = debug
 
                 // Configure domain routing on bridges
                 val domainRouter = buildDomainRouter()
                 SshTunnelBridge.domainRouter = domainRouter
                 DohBridge.domainRouter = domainRouter
-                SlipstreamSocksBridge.domainRouter = domainRouter
-                NaiveSocksBridge.domainRouter = domainRouter
-                TorSocksBridge.domainRouter = domainRouter
 
                 // Bandwidth limiting
                 val ulKbps = preferencesDataStore.uploadLimitKbps.first()
@@ -465,10 +471,6 @@ class SlipNetVpnService : VpnService() {
                 val dlLimiter = if (dlKbps > 0) RateLimiter(dlKbps.toLong() * 1024) else null
                 DnsttSocksBridge.uploadLimiter = ulLimiter
                 DnsttSocksBridge.downloadLimiter = dlLimiter
-                SlipstreamSocksBridge.uploadLimiter = ulLimiter
-                SlipstreamSocksBridge.downloadLimiter = dlLimiter
-                NaiveSocksBridge.uploadLimiter = ulLimiter
-                NaiveSocksBridge.downloadLimiter = dlLimiter
                 SshTunnelBridge.uploadLimiter = ulLimiter
                 SshTunnelBridge.downloadLimiter = dlLimiter
                 DohBridge.uploadLimiter = ulLimiter
@@ -515,7 +517,7 @@ class SlipNetVpnService : VpnService() {
                 // 127.0.0.53 (systemd-resolved) is unavailable on most servers, causing
                 // DNS workers to fail and fall back — adding ~1s latency at startup.
                 // Only override when user hasn't set a custom remote DNS.
-                if (currentTunnelType == TunnelType.DNSTT_SSH || currentTunnelType == TunnelType.NOIZDNS_SSH || currentTunnelType == TunnelType.VAYDNS_SSH) {
+                if (currentTunnelType == TunnelType.DNSTT_SSH || currentTunnelType == TunnelType.NOIZDNS_SSH) {
                     val dnsMode = preferencesDataStore.remoteDnsMode.first()
                     if (dnsMode == "default") {
                         remoteDns = "8.8.8.8"
@@ -525,35 +527,19 @@ class SlipNetVpnService : VpnService() {
 
                 Log.i(TAG, "Remote DNS: $remoteDns (fallback: $remoteDnsFallback)")
 
-                // Check if tunnel type is available in this build flavor
-                if (!currentTunnelType.isAvailable()) {
-                    handleTunnelFailure("${currentTunnelType.displayName} is not available in this edition")
-                    return@launch
-                }
-
-                // The startup order differs between tunnel types:
-                // - Slipstream: Start proxy first (Rust uses protect_socket JNI callback)
-                // - DNSTT: Establish VPN first (uses addDisallowedApplication for socket protection)
+                // Every tunnel type establishes the VPN first (addDisallowedApplication
+                // for socket protection), then starts its proxy.
                 when (currentTunnelType) {
-                    TunnelType.SLIPSTREAM -> connectSlipstream(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
-                    TunnelType.SLIPSTREAM_SSH -> connectSlipstreamSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.DNSTT -> connectDnstt(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.NOIZDNS -> connectDnstt(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.SSH -> connectSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalDnsIp)
                     TunnelType.DNSTT_SSH -> connectDnsttSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.NOIZDNS_SSH -> connectDnsttSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.DOH -> connectDoh(profile, dnsServer)
-                    TunnelType.SNOWFLAKE -> connectSnowflake(profile, dnsServer)
-                    TunnelType.NAIVE_SSH -> connectNaiveSsh(profile, dnsServer, remoteDns, remoteDnsFallback)
-                    TunnelType.NAIVE -> connectNaive(profile, dnsServer, remoteDns, remoteDnsFallback)
-                    TunnelType.VAYDNS -> connectVaydns(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
-                    TunnelType.VAYDNS_SSH -> connectVaydnsSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.SOCKS5 -> connectSocks5(profile, dnsServer, remoteDns)
                     TunnelType.VLESS -> connectVless(profile, dnsServer)
                     TunnelType.VMESS -> connectVmess(profile, dnsServer)
                     TunnelType.TROJAN -> connectTrojan(profile, dnsServer)
-                    TunnelType.SOAR -> connectSoar(profile, dnsServer, remoteDns, globalResolverOverride)
-                    TunnelType.SOAR_SSH -> connectSoarSsh(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                 }
 
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -691,18 +677,12 @@ class SlipNetVpnService : VpnService() {
                 val debug = preferencesDataStore.debugLogging.first()
                 SshTunnelBridge.debugLogging = debug
                 DohBridge.debugLogging = debug
-                SlipstreamSocksBridge.debugLogging = debug
                 DnsttSocksBridge.debugLogging = debug
-                NaiveSocksBridge.debugLogging = debug
-                TorSocksBridge.debugLogging = debug
                 HttpProxyServer.debugLogging = debug
 
                 val domainRouter = buildDomainRouter()
                 SshTunnelBridge.domainRouter = domainRouter
                 DohBridge.domainRouter = domainRouter
-                SlipstreamSocksBridge.domainRouter = domainRouter
-                NaiveSocksBridge.domainRouter = domainRouter
-                TorSocksBridge.domainRouter = domainRouter
 
                 // Bandwidth limiting
                 val ulKbps = preferencesDataStore.uploadLimitKbps.first()
@@ -711,10 +691,6 @@ class SlipNetVpnService : VpnService() {
                 val dlLimiter = if (dlKbps > 0) RateLimiter(dlKbps.toLong() * 1024) else null
                 DnsttSocksBridge.uploadLimiter = ulLimiter
                 DnsttSocksBridge.downloadLimiter = dlLimiter
-                SlipstreamSocksBridge.uploadLimiter = ulLimiter
-                SlipstreamSocksBridge.downloadLimiter = dlLimiter
-                NaiveSocksBridge.uploadLimiter = ulLimiter
-                NaiveSocksBridge.downloadLimiter = dlLimiter
                 SshTunnelBridge.uploadLimiter = ulLimiter
                 SshTunnelBridge.downloadLimiter = dlLimiter
                 DohBridge.uploadLimiter = ulLimiter
@@ -843,26 +819,12 @@ class SlipNetVpnService : VpnService() {
                 DnsttBridge.getClientPort().also {
                     if (it != layerPort) Log.i(TAG, "DNSTT bound to alternative port $it (preferred $layerPort)")
                 }
-            } else if (profile.tunnelType == TunnelType.VAYDNS) {
-                VaydnsBridge.getClientPort().also {
-                    if (it != layerPort) Log.i(TAG, "VayDNS bound to alternative port $it (preferred $layerPort)")
-                }
-            } else if (profile.tunnelType == TunnelType.SOAR && !isLast) {
-                // As the final layer Soar sits behind Socks5ProxyBridge on layerPort
-                SoarBridge.getClientPort().also {
-                    if (it != layerPort) Log.i(TAG, "Soar bound to alternative port $it (preferred $layerPort)")
-                }
             } else layerPort
 
-            // NaiveProxy needs its own readiness check (log-based, not TCP probe)
-            // Also temporarily set currentTunnelType so waitForProxyReady checks the right bridge
+            // Temporarily set currentTunnelType so waitForProxyReady checks the right bridge
             val savedTunnelType = currentTunnelType
             currentTunnelType = profile.tunnelType
-            val layerReady = if (profile.tunnelType == TunnelType.NAIVE || profile.tunnelType == TunnelType.NAIVE_SSH) {
-                waitForNaiveReady(maxAttempts = 30, delayMs = 100)
-            } else {
-                waitForProxyReady(actualPort, maxAttempts = 30, delayMs = 100)
-            }
+            val layerReady = waitForProxyReady(actualPort, maxAttempts = 30, delayMs = 100)
             currentTunnelType = savedTunnelType
 
             if (!layerReady) {
@@ -878,60 +840,8 @@ class SlipNetVpnService : VpnService() {
                 return
             }
 
-            // For Snowflake, wait for Tor to finish bootstrapping. Without this,
-            // the chain only checks that TorSocksBridge's listener is open, which
-            // happens before Tor has reached any relay — the UI flips to
-            // "Connected" while Tor is still stalled on PT/bridge contact.
-            if (profile.tunnelType == TunnelType.SNOWFLAKE) {
-                Log.i(TAG, "Chain layer $i: waiting for Tor to bootstrap...")
-                if (!waitForTorReady(maxWaitMs = 300000)) {
-                    connectionManager.onVpnError(
-                        "Tor failed to bootstrap within timeout " +
-                        "(${SnowflakeBridge.torBootstrapProgress}%)"
-                    )
-                    for (layer in startedLayers.reversed()) stopLayer(layer)
-                    activeChainLayers = emptyList()
-                    currentChainId = -1
-                    vpnInterface?.close()
-                    vpnInterface = null
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                    return
-                }
-                Log.i(TAG, "Chain layer $i: Tor bootstrapped")
-            }
-
             prevLayerPort = actualPort
 
-            // For Slipstream, wait for QUIC handshake
-            if (profile.tunnelType == TunnelType.SLIPSTREAM) {
-                if (!waitForQuicReady(maxAttempts = 50, delayMs = 200)) {
-                    connectionManager.onVpnError("Slipstream QUIC handshake failed")
-                    for (layer in startedLayers.reversed()) stopLayer(layer)
-                    activeChainLayers = emptyList()
-                    currentChainId = -1
-                    vpnInterface?.close()
-                    vpnInterface = null
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                    return
-                }
-
-                // VPN interface after Slipstream is ready (if not already established)
-                if (!isProxyOnly && vpnInterface == null) {
-                    vpnInterface = establishVpnInterface(dnsServer)
-                    if (vpnInterface == null) {
-                        connectionManager.onVpnError("Failed to establish VPN interface")
-                        for (layer in startedLayers.reversed()) stopLayer(layer)
-                        activeChainLayers = emptyList()
-                        currentChainId = -1
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
-                        return
-                    }
-                    delay(200)
-                }
-            }
         }
 
         // Store chain layers for cleanup
@@ -1008,6 +918,7 @@ class SlipNetVpnService : VpnService() {
                 if (isLast) {
                     val bridgePort = layerPort
                     val internalPort = internalPortBase
+                    net.hydra.tunnel.util.SessionDetails.updateStage(this@SlipNetVpnService, "dnstt-start")
                     val proxyResult = if (isNoizdns)
                         vpnRepository.startNoizdnsProxy(profile, portOverride = internalPort, hostOverride = "127.0.0.1",
                             socksProxyAddr = socksAddr, socksProxyUser = socksUser, socksProxyPass = socksPass)
@@ -1016,6 +927,7 @@ class SlipNetVpnService : VpnService() {
                             socksProxyAddr = socksAddr, socksProxyUser = socksUser, socksProxyPass = socksPass)
                     if (proxyResult.isFailure) return proxyResult
                     val actualPort = DnsttBridge.getClientPort()
+                    net.hydra.tunnel.util.SessionDetails.updateStage(this@SlipNetVpnService, "dnstt-socks-bridge")
                     DnsttSocksBridge.authoritativeMode = profile.dnsttAuthoritative
                     DnsttSocksBridge.proxyOnlyMode = isProxyOnly
                     DnsttSocksBridge.dnsWorkerPoolSize = preferencesDataStore.dnsWorkerMode.first().poolSize
@@ -1025,96 +937,16 @@ class SlipNetVpnService : VpnService() {
                         socksUsername = profile.socksUsername, socksPassword = profile.socksPassword,
                         dnsServer = remoteDns, dnsFallback = remoteDnsFallback
                     )
+                    net.hydra.tunnel.util.SessionDetails.updateStage(this@SlipNetVpnService, "dnstt-ready")
+                    Result.success(Unit)
                 } else {
+                    net.hydra.tunnel.util.SessionDetails.updateStage(this@SlipNetVpnService, "dnstt-chain-layer-$layerIndex")
                     if (isNoizdns)
                         vpnRepository.startNoizdnsProxy(profile, portOverride = layerPort, hostOverride = "127.0.0.1",
                             socksProxyAddr = socksAddr, socksProxyUser = socksUser, socksProxyPass = socksPass)
                     else
                         vpnRepository.startDnsttProxy(profile, portOverride = layerPort, hostOverride = "127.0.0.1",
                             socksProxyAddr = socksAddr, socksProxyUser = socksUser, socksProxyPass = socksPass)
-                }
-            }
-            TunnelType.VAYDNS -> {
-                if (isLast) {
-                    val bridgePort = layerPort
-                    val internalPort = internalPortBase
-                    val proxyResult = vpnRepository.startVaydnsProxy(profile, portOverride = internalPort, hostOverride = "127.0.0.1")
-                    if (proxyResult.isFailure) return proxyResult
-                    val actualPort = VaydnsBridge.getClientPort()
-                    DnsttSocksBridge.upstreamRunningCheck = { VaydnsBridge.isRunning() }
-                    DnsttSocksBridge.authoritativeMode = profile.dnsttAuthoritative
-                    DnsttSocksBridge.proxyOnlyMode = isProxyOnly
-                    DnsttSocksBridge.dnsWorkerPoolSize = preferencesDataStore.dnsWorkerMode.first().poolSize
-                    vpnRepository.startDnsttSocksBridge(
-                        dnsttPort = actualPort, dnsttHost = "127.0.0.1",
-                        bridgePort = bridgePort, bridgeHost = layerHost,
-                        socksUsername = profile.socksUsername, socksPassword = profile.socksPassword,
-                        dnsServer = remoteDns, dnsFallback = remoteDnsFallback
-                    )
-                } else {
-                    vpnRepository.startVaydnsProxy(profile, portOverride = layerPort, hostOverride = "127.0.0.1")
-                }
-            }
-            TunnelType.SOAR -> {
-                // Behind a SOCKS5 layer, Soar sends its resolver queries through it as DNS over
-                // TCP (a CONNECT-only proxy can't carry UDP).
-                val upstream = if (prevPort > 0 && prevLayerType != null &&
-                    net.hydra.tunnel.domain.model.ChainValidation.outputType(prevLayerType) ==
-                    net.hydra.tunnel.domain.model.LayerOutput.SOCKS5
-                ) {
-                    "$prevHost:$prevPort".also {
-                        Log.i(TAG, "Soar[$layerIndex]: routing resolver traffic through SOCKS5 $it")
-                    }
-                } else null
-
-                if (isLast) {
-                    val proxyResult = vpnRepository.startSoarProxy(
-                        profile, portOverride = internalPortBase, hostOverride = "127.0.0.1",
-                        socksProxyAddr = upstream, socksProxyUser = prevProfile?.socksUsername,
-                        socksProxyPass = prevProfile?.socksPassword
-                    )
-                    if (proxyResult.isFailure) return proxyResult
-                    // Final layer faces tun2socks: Socks5ProxyBridge (default instance) handles
-                    // its UDP/DNS, as in a single-profile Soar connection.
-                    Socks5ProxyBridge.debugLogging = preferencesDataStore.debugLogging.first()
-                    val ulKbpsChain = preferencesDataStore.uploadLimitKbps.first()
-                    val dlKbpsChain = preferencesDataStore.downloadLimitKbps.first()
-                    Socks5ProxyBridge.uploadLimiter = if (ulKbpsChain > 0) RateLimiter(ulKbpsChain.toLong() * 1024) else null
-                    Socks5ProxyBridge.downloadLimiter = if (dlKbpsChain > 0) RateLimiter(dlKbpsChain.toLong() * 1024) else null
-                    withContext(Dispatchers.IO) {
-                        Socks5ProxyBridge.start(
-                            remoteHost = "127.0.0.1",
-                            remotePort = SoarBridge.getClientPort(),
-                            remoteUsername = null,
-                            remotePassword = null,
-                            listenPort = layerPort,
-                            listenHost = layerHost,
-                            dnsHost = remoteDns
-                        )
-                    }
-                } else {
-                    vpnRepository.startSoarProxy(
-                        profile, portOverride = layerPort, hostOverride = "127.0.0.1",
-                        socksProxyAddr = upstream, socksProxyUser = prevProfile?.socksUsername,
-                        socksProxyPass = prevProfile?.socksPassword
-                    )
-                }
-            }
-            TunnelType.SLIPSTREAM -> {
-                SlipstreamBridge.setVpnService(this@SlipNetVpnService)
-                if (isLast) {
-                    val internalPort = internalPortBase
-                    val proxyResult = vpnRepository.startSlipstreamProxy(profile, portOverride = internalPort, hostOverride = "127.0.0.1")
-                    if (proxyResult.isFailure) return proxyResult
-                    SlipstreamSocksBridge.dnsWorkerPoolSize = preferencesDataStore.dnsWorkerMode.first().poolSize
-                    vpnRepository.startSlipstreamSocksBridge(
-                        slipstreamPort = internalPort, slipstreamHost = "127.0.0.1",
-                        bridgePort = layerPort, bridgeHost = layerHost,
-                        socksUsername = profile.socksUsername, socksPassword = profile.socksPassword,
-                        dnsServer = remoteDns, dnsFallback = remoteDnsFallback
-                    )
-                } else {
-                    vpnRepository.startSlipstreamProxy(profile, portOverride = layerPort, hostOverride = "127.0.0.1")
                 }
             }
             TunnelType.SSH -> {
@@ -1200,73 +1032,10 @@ class SlipNetVpnService : VpnService() {
                     }
                 }
             }
-            TunnelType.NAIVE -> {
-                if (isLast && prevPort <= 0) {
-                    val internalPort = internalPortBase
-                    val naiveResult = withContext(Dispatchers.IO) {
-                        NaiveBridge.start(
-                            context = this@SlipNetVpnService,
-                            listenPort = internalPort,
-                            serverHost = profile.domain,
-                            serverPort = profile.naivePort,
-                            username = profile.naiveUsername,
-                            password = profile.naivePassword
-                        )
-                    }
-                    if (naiveResult.isFailure) return naiveResult
-                    vpnRepository.startNaiveSocksBridge(
-                        naivePort = internalPort, naiveHost = "127.0.0.1",
-                        bridgePort = layerPort, bridgeHost = layerHost,
-                        dnsServer = remoteDns, dnsFallback = remoteDnsFallback
-                    )
-                } else {
-                    withContext(Dispatchers.IO) {
-                        NaiveBridge.start(
-                            context = this@SlipNetVpnService,
-                            listenPort = layerPort,
-                            serverHost = profile.domain,
-                            serverPort = profile.naivePort,
-                            username = profile.naiveUsername,
-                            password = profile.naivePassword
-                        )
-                    }
-                }
-            }
-            TunnelType.SNOWFLAKE -> {
-                val ptPort = internalPortBase + 1
-                val torPort = internalPortBase
-                // If the previous layer provides SOCKS5 (e.g. a DoH layer),
-                // route Tor + lyrebird PTs through it so bridge/CDN contact
-                // rides that layer instead of going direct.
-                val upstream = if (prevPort > 0 && prevLayerType != null &&
-                    net.hydra.tunnel.domain.model.ChainValidation.outputType(prevLayerType) ==
-                    net.hydra.tunnel.domain.model.LayerOutput.SOCKS5
-                ) {
-                    java.net.InetSocketAddress(prevHost, prevPort).also {
-                        Log.i(TAG, "Snowflake[$layerIndex]: routing upstream through SOCKS5 $it")
-                    }
-                } else null
-                // The built-in Snowflake Go client ignores TOR_PT_PROXY, so chaining
-                // it behind another SOCKS5 layer gives no censorship benefit — the
-                // broker contact still goes direct. Surface this as a hard error
-                // instead of letting Tor stall forever on unreachable brokers.
-                if (upstream != null) {
-                    val lines = profile.torBridgeLines.trim()
-                    val isBuiltIn = lines.isBlank() || lines == "SNOWFLAKE_AMP" || lines == "SMART"
-                    if (isBuiltIn) {
-                        return Result.failure(RuntimeException(
-                            "Built-in Snowflake cannot be chained behind another layer. " +
-                            "Use an obfs4/meek_lite/webtunnel bridge line for ${profile.name}, " +
-                            "or remove the preceding layer."
-                        ))
-                    }
-                }
-                vpnRepository.startSnowflakeProxy(profile, ptPort, torPort, layerPort, upstream)
-            }
             TunnelType.DOH -> {
                 // DoH is final-only in chains. If the previous layer provides
-                // SOCKS5 (e.g. Snowflake/Tor), thread it through so DoH HTTPS
-                // and TCP passthrough ride the outer circuit.
+                // SOCKS5, thread it through so DoH HTTPS and TCP passthrough
+                // ride the outer circuit.
                 val upstream = if (prevPort > 0 && prevLayerType != null &&
                     net.hydra.tunnel.domain.model.ChainValidation.outputType(prevLayerType) ==
                     net.hydra.tunnel.domain.model.LayerOutput.SOCKS5
@@ -1313,27 +1082,7 @@ class SlipNetVpnService : VpnService() {
                 DnsttSocksBridge.stop()
                 DnsttBridge.stopClient()
             }
-            TunnelType.VAYDNS -> {
-                DnsttSocksBridge.stop()
-                VaydnsBridge.stopClient()
-            }
-            TunnelType.SOAR -> {
-                Socks5ProxyBridge.stop()
-                SoarBridge.stopClient()
-            }
-            TunnelType.SLIPSTREAM -> {
-                SlipstreamSocksBridge.stop()
-                SlipstreamBridge.stopClient()
-            }
             TunnelType.SSH -> SshTunnelBridge.stopAll()
-            TunnelType.NAIVE -> {
-                NaiveSocksBridge.stop()
-                NaiveBridge.stop()
-            }
-            TunnelType.SNOWFLAKE -> {
-                TorSocksBridge.stop()
-                SnowflakeBridge.stopClient()
-            }
             TunnelType.DOH -> DohBridge.stop()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.stopAll()
             TunnelType.VLESS -> VlessBridge.stop()
@@ -1343,144 +1092,6 @@ class SlipNetVpnService : VpnService() {
         }
     }
 
-    /**
-     * Connect using Slipstream tunnel type.
-     * Order: Set VpnService ref -> Start proxy -> Wait for ready -> Wait for QUIC
-     *        -> VPN interface (with addDisallowedApplication) -> Start bridge -> tun2socks on bridge port
-     *
-     * Slipstream's SOCKS5 proxy only supports CONNECT (no auth, no FWD_UDP).
-     * SlipstreamSocksBridge sits between hev-socks5-tunnel and Slipstream:
-     * - CONNECT: chains to Slipstream's SOCKS5 proxy
-     * - FWD_UDP: forwards DNS/UDP directly via DatagramSocket
-     *
-     * addDisallowedApplication ensures the bridge's DatagramSockets bypass VPN.
-     */
-    private suspend fun connectSlipstream(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, remoteDnsFallback: String, globalResolverOverride: List<net.hydra.tunnel.domain.model.DnsResolver>? = null) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val slipstreamPort = proxyPort + 1
-
-        // Step 1: Set VpnService reference for socket protection via JNI
-        SlipstreamBridge.proxyOnlyMode = isProxyOnly
-        SlipstreamBridge.setVpnService(this@SlipNetVpnService)
-
-        // Step 2: Start Slipstream proxy on internal port (127.0.0.1 only)
-        val proxyResult = vpnRepository.startSlipstreamProxy(profile, portOverride = slipstreamPort, hostOverride = "127.0.0.1", resolverOverride = globalResolverOverride)
-        if (proxyResult.isFailure) {
-            connectionManager.onVpnError(proxyResult.exceptionOrNull()?.message ?: "Failed to start proxy")
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Read actual port — may differ from requested if preferred port was stuck
-        val actualSlipstreamPort = SlipstreamBridge.getClientPort()
-        if (actualSlipstreamPort != slipstreamPort) {
-            Log.i(TAG, "Slipstream bound to alternative port $actualSlipstreamPort (preferred $slipstreamPort was stuck)")
-        }
-
-        // Step 2.5: Verify proxy is listening
-        if (!waitForProxyReady(actualSlipstreamPort, maxAttempts = 20, delayMs = 100)) {
-            handleProxyStartupFailure(actualSlipstreamPort)
-            return
-        }
-
-        // Step 2.6: Wait for QUIC handshake before VPN setup
-        val quicReady = waitForQuicReady(maxAttempts = 50, delayMs = 100)
-        if (!quicReady) {
-            Log.w(TAG, "QUIC connection not ready within timeout, continuing anyway")
-        }
-
-        // Step 3: Start SlipstreamSocksBridge on proxyPort (user-facing, with auth for Dante)
-        // DNS target resolved at the REMOTE server (through Dante),
-        // not locally. Using local/ISP DNS would give poisoned results in censored networks.
-        SlipstreamSocksBridge.dnsWorkerPoolSize = preferencesDataStore.dnsWorkerMode.first().poolSize
-        val bridgeResult = vpnRepository.startSlipstreamSocksBridge(
-            slipstreamPort = actualSlipstreamPort,
-            slipstreamHost = "127.0.0.1",
-            bridgePort = proxyPort,
-            bridgeHost = proxyHost,
-            socksUsername = profile.socksUsername,
-            socksPassword = profile.socksPassword,
-            dnsServer = remoteDns,
-            dnsFallback = remoteDnsFallback
-        )
-        if (bridgeResult.isFailure) {
-            connectionManager.onVpnError(bridgeResult.exceptionOrNull()?.message ?: "Failed to start SOCKS5 bridge")
-            stopCurrentProxy()
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 3.5: Verify bridge is listening
-        if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
-            Log.e(TAG, "SlipstreamSocksBridge failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("SOCKS5 bridge failed to start")
-            stopCurrentProxy()
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Proxy-only mode: skip VPN interface and tun2socks
-        if (isProxyOnly) {
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: Slipstream SOCKS5 bridge ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 4: Establish VPN interface (with addDisallowedApplication)
-        // App exclusion ensures SlipstreamSocksBridge's DNS DatagramSockets bypass VPN
-        vpnInterface = establishVpnInterface(dnsServer)
-        if (vpnInterface == null) {
-            connectionManager.onVpnError("Failed to establish VPN interface")
-            stopCurrentProxy()
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 5: Start tun2socks pointing at bridge on proxyPort
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            vpnInterface?.close()
-            vpnInterface = null
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        finishConnection()
-    }
-
-    /**
-     * Connect using Slipstream+SSH tunnel type.
-     * Order: Set VpnService ref -> Start Slipstream -> Wait for ready -> Wait for QUIC (hard req)
-     *        -> Start SSH directly through Slipstream tunnel (loopback, no VPN needed)
-     *        -> Wait for SSH ready -> VPN interface -> tun2socks on SSH port
-     *
-     * Slipstream in SSH mode is a raw TCP tunnel to the SSH server (like DNSTT).
-     * The server's --target-address points to SSH port 22, so all tunnel traffic
-     * goes directly to SSH. JSch connects directly to Slipstream's local port —
-     * no ProxySOCKS5 or Dante needed.
-     *
-     * VPN interface is established AFTER SSH connects. The SSH connection goes
-     * through loopback (JSch -> 127.0.0.1:proxyPort+1 -> Slipstream), so VPN routing
-     * isn't needed. Establishing VPN too early can disrupt QUIC establishment.
-     *
-     * Traffic flow:
-     * App -> TUN -> hev-socks5-tunnel -> SSH SOCKS5 (proxyPort)
-     *   -> SSH direct-tcpip -> Slipstream (proxyPort+1, 127.0.0.1, raw TCP tunnel)
-     *   -> DNS tunnel (UDP 53) -> Slipstream Server -> SSH Server -> Internet
-     */
     /**
      * Build a DomainRouter from DataStore preferences.
      */
@@ -1521,7 +1132,6 @@ class SlipNetVpnService : VpnService() {
      *
      * If the user hasn't manually set Max Channels, uses a tunnel-type-aware default:
      * - SSH-only: 32 (direct TCP, good bandwidth)
-     * - Slipstream+SSH: 24 (moderate throughput)
      * - DNSTT+SSH: 12 (limited DNS throughput, too many channels choke the tunnel)
      */
     private suspend fun configureSshBridge() {
@@ -1533,11 +1143,8 @@ class SlipNetVpnService : VpnService() {
         } else {
             when (currentTunnelType) {
                 TunnelType.SSH -> 32
-                TunnelType.NAIVE_SSH -> 32
-                TunnelType.SLIPSTREAM_SSH -> 24
                 TunnelType.DNSTT_SSH -> 12
                 TunnelType.NOIZDNS_SSH -> 12
-                TunnelType.VAYDNS_SSH -> 12
                 else -> 16
             }
         }
@@ -1563,149 +1170,6 @@ class SlipNetVpnService : VpnService() {
         val dlKbps = preferencesDataStore.downloadLimitKbps.first()
         instance.uploadLimiter = if (ulKbps > 0) RateLimiter(ulKbps.toLong() * 1024) else null
         instance.downloadLimiter = if (dlKbps > 0) RateLimiter(dlKbps.toLong() * 1024) else null
-    }
-
-    private suspend fun connectSlipstreamSsh(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, remoteDnsFallback: String, globalResolverOverride: List<net.hydra.tunnel.domain.model.DnsResolver>? = null) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val slipstreamPort = proxyPort + 1
-
-        // Step 1: Set VpnService reference for socket protection via JNI
-        SlipstreamBridge.proxyOnlyMode = isProxyOnly
-        SlipstreamBridge.setVpnService(this@SlipNetVpnService)
-
-        // Step 2: Start Slipstream tunnel on internal port (127.0.0.1 only)
-        val proxyResult = vpnRepository.startSlipstreamProxy(profile, portOverride = slipstreamPort, hostOverride = "127.0.0.1", resolverOverride = globalResolverOverride)
-        if (proxyResult.isFailure) {
-            connectionManager.onVpnError(proxyResult.exceptionOrNull()?.message ?: "Failed to start Slipstream proxy")
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Read actual port — may differ from requested if preferred port was stuck
-        val actualSlipstreamPort = SlipstreamBridge.getClientPort()
-        if (actualSlipstreamPort != slipstreamPort) {
-            Log.i(TAG, "Slipstream bound to alternative port $actualSlipstreamPort (preferred $slipstreamPort was stuck)")
-        }
-
-        // Step 2.5: Verify Slipstream is listening
-        if (!waitForProxyReady(actualSlipstreamPort, maxAttempts = 20, delayMs = 100)) {
-            handleProxyStartupFailure(actualSlipstreamPort)
-            return
-        }
-
-        // Step 2.6: Wait for QUIC handshake — REQUIRED for Slipstream+SSH.
-        // SSH needs a working QUIC tunnel before JSch can connect through it.
-        // Wait longer than plain Slipstream (30s vs 5s) since this is a hard requirement.
-        val quicReady = waitForQuicReady(maxAttempts = 150, delayMs = 200)
-        if (!quicReady) {
-            Log.e(TAG, "QUIC connection not ready — cannot establish SSH through Slipstream")
-            connectionManager.onVpnError("Slipstream tunnel failed to connect (QUIC timeout)")
-            SlipstreamBridge.stopClient()
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 3: Switch tunnel type to SLIPSTREAM_SSH before starting SSH
-        vpnRepository.setCurrentTunnelType(TunnelType.SLIPSTREAM_SSH)
-        currentTunnelType = TunnelType.SLIPSTREAM_SSH
-
-        // Step 4: Start SSH tunnel directly through Slipstream (with retry)
-        // Slipstream in SSH mode is a raw TCP tunnel (like DNSTT) — the server's
-        // --target-address forwards all traffic to SSH. JSch connects directly to
-        // Slipstream's local port, no SOCKS5 proxy wrapper needed.
-        configureSshBridge()
-        var sshResult: Result<Unit> = Result.failure(RuntimeException("SSH not attempted"))
-        for (attempt in 1..SSH_OVER_TUNNEL_RETRIES) {
-            sshResult = withContext(Dispatchers.IO) {
-                Log.i(TAG, "Starting SSH tunnel through Slipstream (${profile.sshHost}:${profile.sshPort} via 127.0.0.1:$actualSlipstreamPort) attempt $attempt/$SSH_OVER_TUNNEL_RETRIES")
-                SshTunnelBridge.startOverProxy(
-                    sshHost = profile.sshHost,
-                    sshPort = profile.sshPort,
-                    sshUsername = profile.sshUsername,
-                    sshPassword = profile.sshPassword,
-                    proxyHost = "127.0.0.1",
-                    proxyPort = actualSlipstreamPort,
-                    listenPort = proxyPort,
-                    listenHost = proxyHost,
-                    blockDirectDns = true,
-                    sshAuthType = profile.sshAuthType,
-                    sshPrivateKey = profile.sshPrivateKey,
-                    sshKeyPassphrase = profile.sshKeyPassphrase,
-                    remoteDnsHost = remoteDns,
-                    remoteDnsFallback = remoteDnsFallback
-                )
-            }
-            if (sshResult.isSuccess) break
-            if (attempt < SSH_OVER_TUNNEL_RETRIES) {
-                Log.w(TAG, "SSH over Slipstream attempt $attempt failed: ${sshResult.exceptionOrNull()?.message}, retrying...")
-                delay(1000L * attempt)
-            }
-        }
-        if (sshResult.isFailure) {
-            connectionManager.onVpnError(sshResult.exceptionOrNull()?.message ?: "Failed to start SSH tunnel over Slipstream")
-            SlipstreamBridge.stopClient()
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 4.5: Wait for SSH SOCKS5 proxy to be ready
-        if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-            Log.e(TAG, "SSH SOCKS5 proxy failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("SSH tunnel failed to start over Slipstream")
-            SshTunnelBridge.stop()
-            SlipstreamBridge.stopClient()
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Proxy-only mode: skip VPN interface and tun2socks
-        if (isProxyOnly) {
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: Slipstream+SSH SOCKS5 proxy ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 5: Establish VPN interface (with addDisallowedApplication — needed for geo-bypass
-        // direct sockets; Slipstream QUIC sockets are also protected via JNI)
-        // Done after SSH is connected to avoid disrupting QUIC during startup
-        vpnInterface = establishVpnInterface(dnsServer)
-        if (vpnInterface == null) {
-            connectionManager.onVpnError("Failed to establish VPN interface")
-            SshTunnelBridge.stop()
-            SlipstreamBridge.stopClient()
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 6: Start tun2socks pointing at SSH SOCKS5 on proxyPort
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            SshTunnelBridge.stop()
-            SlipstreamBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            SlipstreamBridge.setVpnService(null)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        delay(500)
-        Log.d(TAG, "Slipstream+SSH tunnel started")
-        finishConnection()
     }
 
     /**
@@ -2017,393 +1481,6 @@ class SlipNetVpnService : VpnService() {
     }
 
     /**
-     * Connect using NaiveProxy + SSH tunnel type.
-     * NaiveProxy provides a local SOCKS5 proxy that tunnels through Caddy's
-     * forwardproxy with authentic Chrome TLS fingerprinting. JSch connects
-     * through NaiveProxy's SOCKS5 to reach the SSH server.
-     *
-     * Traffic flow:
-     * App -> TUN -> hev-socks5-tunnel -> SshTunnelBridge SOCKS5 (proxyPort)
-     *   -> SSH direct-tcpip -> [JSch via ProxySOCKS5] -> NaiveProxy SOCKS5 (proxyPort+1)
-     *   -> Chrome TLS/HTTP2 CONNECT -> Caddy Server (forwardproxy) -> SSH:22
-     */
-    private suspend fun connectNaiveSsh(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, remoteDnsFallback: String) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val naivePort = proxyPort + 1
-
-        if (isProxyOnly) {
-            // Proxy-only: no VPN needed, start NaiveProxy + SSH directly
-            val naiveResult = withContext(Dispatchers.IO) {
-                NaiveBridge.start(
-                    context = this@SlipNetVpnService,
-                    listenPort = naivePort,
-                    listenHost = "127.0.0.1",
-                    serverHost = profile.domain,
-                    serverPort = profile.naivePort,
-                    username = profile.naiveUsername,
-                    password = profile.naivePassword,
-                )
-            }
-            if (naiveResult.isFailure) {
-                connectionManager.onVpnError(naiveResult.exceptionOrNull()?.message ?: "Failed to start NaiveProxy")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            if (!waitForNaiveReady(maxAttempts = 30, delayMs = 200)) {
-                Log.e(TAG, "NaiveProxy failed to become ready on port $naivePort")
-                connectionManager.onVpnError("NaiveProxy failed to start")
-                NaiveBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            // For NaiveProxy: use server domain instead of 127.0.0.1 as SSH target.
-            // NaiveProxy (Chromium) may bypass the HTTPS proxy for loopback addresses,
-            // causing SOCKS5 CONNECT to 127.0.0.1 to connect locally instead of remotely.
-            val naiveSshHost = if (profile.sshHost == "127.0.0.1" || profile.sshHost.isBlank()) {
-                profile.domain
-            } else {
-                profile.sshHost
-            }
-
-            configureSshBridge()
-            val sshResult = withContext(Dispatchers.IO) {
-                Log.i(TAG, "Starting SSH tunnel through NaiveProxy ($naiveSshHost:${profile.sshPort} via 127.0.0.1:$naivePort)")
-                val blockDns = preferencesDataStore.preventDnsFallback.first()
-                SshTunnelBridge.startOverSocks5Proxy(
-                    sshHost = naiveSshHost,
-                    sshPort = profile.sshPort,
-                    sshUsername = profile.sshUsername,
-                    sshPassword = profile.sshPassword,
-                    proxyHost = "127.0.0.1",
-                    proxyPort = naivePort,
-                    socksUsername = null,
-                    socksPassword = null,
-                    listenPort = proxyPort,
-                    listenHost = proxyHost,
-                    blockDirectDns = blockDns,
-                    sshAuthType = profile.sshAuthType,
-                    sshPrivateKey = profile.sshPrivateKey,
-                    sshKeyPassphrase = profile.sshKeyPassphrase,
-                    remoteDnsHost = remoteDns,
-                    remoteDnsFallback = remoteDnsFallback,
-                    naiveMode = true
-                )
-            }
-            if (sshResult.isFailure) {
-                connectionManager.onVpnError(sshResult.exceptionOrNull()?.message ?: "Failed to start SSH tunnel over NaiveProxy")
-                NaiveBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-                Log.e(TAG, "SSH SOCKS5 proxy failed to become ready")
-                connectionManager.onVpnError("SSH tunnel failed to start over NaiveProxy")
-                SshTunnelBridge.stop()
-                NaiveBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: NaiveProxy+SSH SOCKS5 proxy ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 1: Establish VPN interface with addDisallowedApplication
-        vpnInterface = establishVpnInterface(dnsServer)
-        if (vpnInterface == null) {
-            connectionManager.onVpnError("Failed to establish VPN interface")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        delay(200)
-
-        // Step 2: Start NaiveProxy
-        val naiveResult = withContext(Dispatchers.IO) {
-            NaiveBridge.start(
-                context = this@SlipNetVpnService,
-                listenPort = naivePort,
-                listenHost = "127.0.0.1",
-                serverHost = profile.domain,
-                serverPort = profile.naivePort,
-                username = profile.naiveUsername,
-                password = profile.naivePassword
-            )
-        }
-        if (naiveResult.isFailure) {
-            connectionManager.onVpnError(naiveResult.exceptionOrNull()?.message ?: "Failed to start NaiveProxy")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Wait for NaiveProxy ready (use isReady flag, not TCP connect, to avoid
-        // ERR_SOCKS_CONNECTION_FAILED noise from non-SOCKS5 probe)
-        if (!waitForNaiveReady(maxAttempts = 30, delayMs = 200)) {
-            Log.e(TAG, "NaiveProxy failed to become ready on port $naivePort")
-            connectionManager.onVpnError("NaiveProxy failed to start")
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 3: SSH over NaiveProxy's SOCKS5
-        // Use server domain instead of 127.0.0.1 to avoid Chromium loopback bypass
-        val naiveSshHost = if (profile.sshHost == "127.0.0.1" || profile.sshHost.isBlank()) {
-            profile.domain
-        } else {
-            profile.sshHost
-        }
-
-        configureSshBridge()
-        val blockDns = preferencesDataStore.preventDnsFallback.first()
-        val sshResult = withContext(Dispatchers.IO) {
-            Log.i(TAG, "Starting SSH tunnel through NaiveProxy ($naiveSshHost:${profile.sshPort} via 127.0.0.1:$naivePort)")
-            SshTunnelBridge.startOverSocks5Proxy(
-                sshHost = naiveSshHost,
-                sshPort = profile.sshPort,
-                sshUsername = profile.sshUsername,
-                sshPassword = profile.sshPassword,
-                proxyHost = "127.0.0.1",
-                proxyPort = naivePort,
-                socksUsername = null,
-                socksPassword = null,
-                listenPort = proxyPort,
-                listenHost = proxyHost,
-                blockDirectDns = blockDns,
-                sshAuthType = profile.sshAuthType,
-                sshPrivateKey = profile.sshPrivateKey,
-                sshKeyPassphrase = profile.sshKeyPassphrase,
-                remoteDnsHost = remoteDns,
-                remoteDnsFallback = remoteDnsFallback,
-                naiveMode = true
-            )
-        }
-        if (sshResult.isFailure) {
-            connectionManager.onVpnError(sshResult.exceptionOrNull()?.message ?: "Failed to start SSH tunnel over NaiveProxy")
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 3.5: Wait for SSH SOCKS5 proxy to be ready
-        if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-            Log.e(TAG, "SSH SOCKS5 proxy failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("SSH tunnel failed to start over NaiveProxy")
-            SshTunnelBridge.stop()
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 4: Start tun2socks
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            SshTunnelBridge.stop()
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        Log.d(TAG, "NaiveProxy+SSH tunnel started")
-        finishConnection()
-    }
-
-    /**
-     * Connect using standalone NaiveProxy tunnel type.
-     * Order: VPN interface (with addDisallowedApplication) -> NaiveProxy on proxyPort+1
-     *        -> Wait for ready -> NaiveSocksBridge on proxyPort -> tun2socks on proxyPort
-     *
-     * Traffic flow:
-     * App -> TUN -> hev-socks5-tunnel -> NaiveSocksBridge (proxyPort, NO_AUTH)
-     *   TCP CONNECT: -> NaiveProxy SOCKS5 (proxyPort+1, NO_AUTH) -> Caddy HTTPS -> Internet
-     *   DNS FWD_UDP: -> worker pool (SOCKS5 CONNECT through NaiveProxy to DNS) -> DNS-over-TCP
-     */
-    private suspend fun connectNaive(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, remoteDnsFallback: String) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val naivePort = proxyPort + 1
-
-        if (isProxyOnly) {
-            // Proxy-only: no VPN needed, start NaiveProxy + bridge directly
-            val naiveResult = withContext(Dispatchers.IO) {
-                NaiveBridge.start(
-                    context = this@SlipNetVpnService,
-                    listenPort = naivePort,
-                    listenHost = "127.0.0.1",
-                    serverHost = profile.domain,
-                    serverPort = profile.naivePort,
-                    username = profile.naiveUsername,
-                    password = profile.naivePassword,
-                )
-            }
-            if (naiveResult.isFailure) {
-                connectionManager.onVpnError(naiveResult.exceptionOrNull()?.message ?: "Failed to start NaiveProxy")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            if (!waitForNaiveReady(maxAttempts = 30, delayMs = 200)) {
-                Log.e(TAG, "NaiveProxy failed to become ready on port $naivePort")
-                connectionManager.onVpnError("NaiveProxy failed to start")
-                NaiveBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            // Start NaiveSocksBridge on proxyPort
-            val bridgeResult = vpnRepository.startNaiveSocksBridge(
-                naivePort = naivePort,
-                naiveHost = "127.0.0.1",
-                bridgePort = proxyPort,
-                bridgeHost = proxyHost,
-                dnsServer = remoteDns,
-                dnsFallback = remoteDnsFallback
-            )
-            if (bridgeResult.isFailure) {
-                connectionManager.onVpnError(bridgeResult.exceptionOrNull()?.message ?: "Failed to start NaiveProxy bridge")
-                NaiveBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-                Log.e(TAG, "NaiveSocksBridge failed to become ready on port $proxyPort")
-                connectionManager.onVpnError("NaiveProxy bridge failed to start")
-                NaiveSocksBridge.stop()
-                NaiveBridge.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: NaiveProxy SOCKS5 proxy ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 1: Establish VPN interface with addDisallowedApplication
-        vpnInterface = establishVpnInterface(dnsServer)
-        if (vpnInterface == null) {
-            connectionManager.onVpnError("Failed to establish VPN interface")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        delay(200)
-
-        // Step 2: Start NaiveProxy on internal port
-        val naiveResult = withContext(Dispatchers.IO) {
-            NaiveBridge.start(
-                context = this@SlipNetVpnService,
-                listenPort = naivePort,
-                listenHost = "127.0.0.1",
-                serverHost = profile.domain,
-                serverPort = profile.naivePort,
-                username = profile.naiveUsername,
-                password = profile.naivePassword
-            )
-        }
-        if (naiveResult.isFailure) {
-            connectionManager.onVpnError(naiveResult.exceptionOrNull()?.message ?: "Failed to start NaiveProxy")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        if (!waitForNaiveReady(maxAttempts = 30, delayMs = 200)) {
-            Log.e(TAG, "NaiveProxy failed to become ready on port $naivePort")
-            connectionManager.onVpnError("NaiveProxy failed to start")
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 3: Start NaiveSocksBridge on proxyPort
-        val bridgeResult = vpnRepository.startNaiveSocksBridge(
-            naivePort = naivePort,
-            naiveHost = "127.0.0.1",
-            bridgePort = proxyPort,
-            bridgeHost = proxyHost,
-            dnsServer = remoteDns,
-            dnsFallback = remoteDnsFallback
-        )
-        if (bridgeResult.isFailure) {
-            connectionManager.onVpnError(bridgeResult.exceptionOrNull()?.message ?: "Failed to start NaiveProxy bridge")
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-            Log.e(TAG, "NaiveSocksBridge failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("NaiveProxy bridge failed to start")
-            NaiveSocksBridge.stop()
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 4: Start tun2socks
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            NaiveSocksBridge.stop()
-            NaiveBridge.stop()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        Log.d(TAG, "Standalone NaiveProxy tunnel started")
-        finishConnection()
-    }
-
-    /**
      * Connect using DNSTT+SSH tunnel type.
      * Order: Set DNSTT ref -> VPN interface (with app exclusion) -> Start DNSTT -> Wait for DNSTT ready
      *        -> Start SSH over DNSTT proxy -> Wait for SSH ready -> Start tun2socks on proxyPort
@@ -2558,511 +1635,6 @@ class SlipNetVpnService : VpnService() {
     }
 
     /**
-     * Connect using VayDNS tunnel type.
-     * Order: Establish VPN interface (with app exclusion) -> Start VayDNS proxy -> Wait for ready
-     *        -> Start DnsttSocksBridge (reused) -> tun2socks
-     *
-     * VayDNS follows the same 4-step connection pattern as DNSTT but uses VaydnsBridge
-     * instead of DnsttBridge.
-     */
-    private suspend fun connectVaydns(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, remoteDnsFallback: String, globalResolverOverride: List<net.hydra.tunnel.domain.model.DnsResolver>? = null) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val vaydnsPort = proxyPort + 1
-
-        // Step 1: Establish VPN interface FIRST (with addDisallowedApplication for this app)
-        // This ensures VayDNS's sockets bypass the VPN when created
-        if (!isProxyOnly) {
-            vpnInterface = establishVpnInterface(dnsServer)
-            if (vpnInterface == null) {
-                connectionManager.onVpnError("Failed to establish VPN interface")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            // Brief delay to let VPN routing settle
-            delay(200)
-        }
-
-        // Step 2: Start VayDNS proxy on internal port
-        val proxyResult = vpnRepository.startVaydnsProxy(profile, portOverride = vaydnsPort, hostOverride = "127.0.0.1", resolverOverride = globalResolverOverride)
-        if (proxyResult.isFailure) {
-            connectionManager.onVpnError(proxyResult.exceptionOrNull()?.message ?: "Failed to start VayDNS proxy")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Read actual port — may differ from requested if preferred port was stuck
-        val actualVaydnsPort = VaydnsBridge.getClientPort()
-        if (actualVaydnsPort != vaydnsPort) {
-            Log.i(TAG, "VayDNS bound to alternative port $actualVaydnsPort (preferred $vaydnsPort was stuck)")
-        }
-
-        // Step 2.5: Verify VayDNS is listening on internal port
-        if (!waitForProxyReady(actualVaydnsPort, maxAttempts = 20, delayMs = 100)) {
-            handleProxyStartupFailure(actualVaydnsPort)
-            vpnInterface?.close()
-            vpnInterface = null
-            return
-        }
-
-        // Step 3: Start DnsttSocksBridge on proxyPort (reused, with VayDNS upstream check)
-        DnsttSocksBridge.upstreamRunningCheck = { VaydnsBridge.isRunning() }
-        DnsttSocksBridge.authoritativeMode = profile.dnsttAuthoritative
-        DnsttSocksBridge.proxyOnlyMode = isProxyOnly
-        DnsttSocksBridge.dnsWorkerPoolSize = preferencesDataStore.dnsWorkerMode.first().poolSize
-        val bridgeResult = vpnRepository.startDnsttSocksBridge(
-            dnsttPort = actualVaydnsPort,
-            dnsttHost = "127.0.0.1",
-            bridgePort = proxyPort,
-            bridgeHost = proxyHost,
-            socksUsername = profile.socksUsername,
-            socksPassword = profile.socksPassword,
-            dnsServer = remoteDns,
-            dnsFallback = remoteDnsFallback
-        )
-        if (bridgeResult.isFailure) {
-            connectionManager.onVpnError(bridgeResult.exceptionOrNull()?.message ?: "Failed to start VayDNS SOCKS5 bridge")
-            stopCurrentProxy()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 3.5: Verify bridge is listening
-        if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
-            Log.e(TAG, "DnsttSocksBridge failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("VayDNS SOCKS5 bridge failed to start")
-            stopCurrentProxy()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Proxy-only mode: skip tun2socks
-        if (isProxyOnly) {
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: VayDNS SOCKS5 bridge ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 4: Start tun2socks pointing at bridge on proxyPort
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Give VayDNS a moment to establish the connection
-        delay(500)
-        Log.d(TAG, "VayDNS tunnel started with bridge")
-
-        finishConnection()
-    }
-
-    /**
-     * Connect using VayDNS+SSH tunnel type.
-     * Order: VPN interface (with app exclusion) -> Start VayDNS proxy -> Wait for ready
-     *        -> Start SSH over VayDNS proxy -> Wait for SSH ready -> tun2socks on proxyPort
-     *
-     * Traffic flow:
-     * App -> TUN -> hev-socks5-tunnel -> SSH SOCKS5 (proxyPort)
-     *   -> SSH direct-tcpip -> VayDNS (proxyPort+1, 127.0.0.1, raw TCP tunnel)
-     *   -> DNS tunnel (UDP 53) -> VayDNS Server -> SSH Server -> Internet
-     */
-    private suspend fun connectVaydnsSsh(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, remoteDnsFallback: String, globalResolverOverride: List<net.hydra.tunnel.domain.model.DnsResolver>? = null) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val vaydnsPort = proxyPort + 1
-
-        if (!isProxyOnly) {
-            // Step 1: Establish VPN interface with addDisallowedApplication
-            vpnInterface = establishVpnInterface(dnsServer)
-            if (vpnInterface == null) {
-                connectionManager.onVpnError("Failed to establish VPN interface")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            // Brief delay to let VPN routing settle
-            delay(200)
-        }
-
-        // Step 2: Start VayDNS proxy on internal port (127.0.0.1 only)
-        val proxyResult = vpnRepository.startVaydnsProxy(profile, portOverride = vaydnsPort, hostOverride = "127.0.0.1", resolverOverride = globalResolverOverride)
-        if (proxyResult.isFailure) {
-            connectionManager.onVpnError(proxyResult.exceptionOrNull()?.message ?: "Failed to start VayDNS proxy")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Read actual port — may differ from requested if preferred port was stuck
-        val actualVaydnsPort = VaydnsBridge.getClientPort()
-        if (actualVaydnsPort != vaydnsPort) {
-            Log.i(TAG, "VayDNS bound to alternative port $actualVaydnsPort (preferred $vaydnsPort was stuck)")
-        }
-
-        // Step 2.5: Verify proxy is listening
-        if (!waitForProxyReady(actualVaydnsPort, maxAttempts = 20, delayMs = 100)) {
-            handleProxyStartupFailure(actualVaydnsPort)
-            vpnInterface?.close()
-            vpnInterface = null
-            return
-        }
-
-        // Step 3: Switch tunnel type to VAYDNS_SSH before starting SSH
-        vpnRepository.setCurrentTunnelType(TunnelType.VAYDNS_SSH)
-        currentTunnelType = TunnelType.VAYDNS_SSH
-
-        // Step 4: Start SSH tunnel through VayDNS (with retry)
-        configureSshBridge()
-        var sshResult: Result<Unit> = Result.failure(RuntimeException("SSH not attempted"))
-        for (attempt in 1..SSH_OVER_TUNNEL_RETRIES) {
-            sshResult = withContext(Dispatchers.IO) {
-                Log.i(TAG, "Starting SSH tunnel through VayDNS (${profile.sshHost}:${profile.sshPort} via 127.0.0.1:$actualVaydnsPort) attempt $attempt/$SSH_OVER_TUNNEL_RETRIES")
-                SshTunnelBridge.startOverProxy(
-                    sshHost = profile.sshHost,
-                    sshPort = profile.sshPort,
-                    sshUsername = profile.sshUsername,
-                    sshPassword = profile.sshPassword,
-                    proxyHost = "127.0.0.1",
-                    proxyPort = actualVaydnsPort,
-                    listenPort = proxyPort,
-                    listenHost = proxyHost,
-                    blockDirectDns = true,
-                    sshAuthType = profile.sshAuthType,
-                    sshPrivateKey = profile.sshPrivateKey,
-                    sshKeyPassphrase = profile.sshKeyPassphrase,
-                    remoteDnsHost = remoteDns,
-                    remoteDnsFallback = remoteDnsFallback
-                )
-            }
-            if (sshResult.isSuccess) break
-            if (attempt < SSH_OVER_TUNNEL_RETRIES) {
-                Log.w(TAG, "SSH over VayDNS attempt $attempt failed: ${sshResult.exceptionOrNull()?.message}, retrying...")
-                delay(1000L * attempt)
-            }
-        }
-        if (sshResult.isFailure) {
-            connectionManager.onVpnError(sshResult.exceptionOrNull()?.message ?: "Failed to start SSH tunnel over VayDNS")
-            VaydnsBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 4.5: Wait for SSH SOCKS5 proxy to be ready
-        if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-            Log.e(TAG, "SSH SOCKS5 proxy failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("SSH tunnel failed to start over VayDNS")
-            SshTunnelBridge.stop()
-            VaydnsBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Proxy-only mode: skip tun2socks
-        if (isProxyOnly) {
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: VayDNS+SSH SOCKS5 proxy ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 5: Start tun2socks pointing at SSH SOCKS5 on proxyPort
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            SshTunnelBridge.stop()
-            VaydnsBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        delay(500)
-        Log.d(TAG, "VayDNS+SSH tunnel started")
-        finishConnection()
-    }
-
-    /**
-     * Connect using Soar tunnel type.
-     * Order: VPN interface (with app exclusion) -> Start Soar (SOCKS5 on proxyPort+1) -> Wait for ready
-     *        -> Socks5ProxyBridge on proxyPort -> tun2socks
-     *
-     * Traffic flow:
-     * App -> TUN -> hev-socks5-tunnel -> Socks5ProxyBridge (proxyPort)
-     *   -> Soar SOCKS5 (proxyPort+1) -> DNS tunnel over every resolver at once
-     *   -> Soar server (dials the destination) -> Internet
-     *
-     * Socks5ProxyBridge resolves TUN DNS as DNS-over-TCP CONNECTs to remoteDns:53; the Soar
-     * client answers those with DoH through the tunnel, since a stock soar-server only
-     * lets streams reach ports 80 and 443.
-     */
-    private suspend fun connectSoar(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, globalResolverOverride: List<net.hydra.tunnel.domain.model.DnsResolver>? = null) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val soarPort = proxyPort + 1
-        val localAuthUser = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null
-        val localAuthPass = if (preferencesDataStore.proxyAuthEnabled.first()) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
-
-        // Step 1: Establish VPN interface FIRST (with addDisallowedApplication for this app)
-        // so Soar's resolver sockets bypass the VPN when created
-        if (!isProxyOnly) {
-            vpnInterface = establishVpnInterface(dnsServer)
-            if (vpnInterface == null) {
-                connectionManager.onVpnError("Failed to establish VPN interface")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-            delay(200)
-        }
-
-        // Step 2: Start Soar on internal port (127.0.0.1 only)
-        val soarResult = vpnRepository.startSoarProxy(profile, portOverride = soarPort, hostOverride = "127.0.0.1", resolverOverride = globalResolverOverride)
-        if (soarResult.isFailure) {
-            connectionManager.onVpnError(soarResult.exceptionOrNull()?.message ?: "Failed to start Soar")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Read actual port — may differ from requested if preferred port was stuck
-        val actualSoarPort = SoarBridge.getClientPort()
-        if (actualSoarPort != soarPort) {
-            Log.i(TAG, "Soar bound to alternative port $actualSoarPort (preferred $soarPort was stuck)")
-        }
-
-        if (!waitForProxyReady(actualSoarPort, maxAttempts = 20, delayMs = 100)) {
-            handleProxyStartupFailure(actualSoarPort)
-            vpnInterface?.close()
-            vpnInterface = null
-            return
-        }
-
-        // Step 3: Start the user-facing SOCKS5 bridge on proxyPort (handles UDP/DNS from tun2socks)
-        Socks5ProxyBridge.debugLogging = preferencesDataStore.debugLogging.first()
-        val bridgeResult = withContext(Dispatchers.IO) {
-            Socks5ProxyBridge.start(
-                remoteHost = "127.0.0.1",
-                remotePort = actualSoarPort,
-                remoteUsername = null,
-                remotePassword = null,
-                listenPort = proxyPort,
-                listenHost = proxyHost,
-                dnsHost = remoteDns,
-                localAuthUsername = localAuthUser,
-                localAuthPassword = localAuthPass
-            )
-        }
-        if (bridgeResult.isFailure) {
-            connectionManager.onVpnError(bridgeResult.exceptionOrNull()?.message ?: "Failed to start Soar SOCKS5 bridge")
-            SoarBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-            Log.e(TAG, "Socks5ProxyBridge failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("Soar SOCKS5 bridge failed to start")
-            Socks5ProxyBridge.stop()
-            SoarBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Proxy-only mode: skip tun2socks
-        if (isProxyOnly) {
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: Soar SOCKS5 proxy ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 4: Start tun2socks pointing at the bridge on proxyPort
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            Socks5ProxyBridge.stop()
-            SoarBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        Log.d(TAG, "Soar tunnel started")
-        finishConnection()
-    }
-
-    /**
-     * Connect using Soar+SSH tunnel type.
-     * Order: VPN interface (with app exclusion) -> Start Soar (SOCKS5 on proxyPort+1) -> Wait for ready
-     *        -> SSH through Soar's SOCKS5 -> Wait for SSH ready -> tun2socks on proxyPort
-     *
-     * Traffic flow:
-     * App -> TUN -> hev-socks5-tunnel -> SSH SOCKS5 (proxyPort)
-     *   -> SSH direct-tcpip -> Soar SOCKS5 (proxyPort+1) -> DNS tunnel
-     *   -> Soar server -> sshHost:sshPort (as seen from the Soar server) -> Internet
-     *
-     * The Soar server must be allowed to reach the SSH server: a stock soar-server refuses
-     * port 22 and its own/private addresses (run it with -allow-ports and -allow-private).
-     */
-    private suspend fun connectSoarSsh(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String, remoteDns: String, remoteDnsFallback: String, globalResolverOverride: List<net.hydra.tunnel.domain.model.DnsResolver>? = null) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val soarPort = proxyPort + 1
-
-        if (!isProxyOnly) {
-            // Step 1: Establish VPN interface with addDisallowedApplication
-            vpnInterface = establishVpnInterface(dnsServer)
-            if (vpnInterface == null) {
-                connectionManager.onVpnError("Failed to establish VPN interface")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-            delay(200)
-        }
-
-        // Step 2: Start Soar on internal port (127.0.0.1 only)
-        val soarResult = vpnRepository.startSoarProxy(profile, portOverride = soarPort, hostOverride = "127.0.0.1", resolverOverride = globalResolverOverride)
-        if (soarResult.isFailure) {
-            connectionManager.onVpnError(soarResult.exceptionOrNull()?.message ?: "Failed to start Soar")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        val actualSoarPort = SoarBridge.getClientPort()
-        if (actualSoarPort != soarPort) {
-            Log.i(TAG, "Soar bound to alternative port $actualSoarPort (preferred $soarPort was stuck)")
-        }
-
-        if (!waitForProxyReady(actualSoarPort, maxAttempts = 20, delayMs = 100)) {
-            handleProxyStartupFailure(actualSoarPort)
-            vpnInterface?.close()
-            vpnInterface = null
-            return
-        }
-
-        // Step 3: Switch tunnel type to SOAR_SSH before starting SSH
-        vpnRepository.setCurrentTunnelType(TunnelType.SOAR_SSH)
-        currentTunnelType = TunnelType.SOAR_SSH
-
-        // Step 4: Start SSH through Soar's SOCKS5 (with retry)
-        configureSshBridge()
-        var sshResult: Result<Unit> = Result.failure(RuntimeException("SSH not attempted"))
-        for (attempt in 1..SSH_OVER_TUNNEL_RETRIES) {
-            sshResult = withContext(Dispatchers.IO) {
-                Log.i(TAG, "Starting SSH tunnel through Soar (${profile.sshHost}:${profile.sshPort} via 127.0.0.1:$actualSoarPort) attempt $attempt/$SSH_OVER_TUNNEL_RETRIES")
-                SshTunnelBridge.startOverSocks5Proxy(
-                    sshHost = profile.sshHost,
-                    sshPort = profile.sshPort,
-                    sshUsername = profile.sshUsername,
-                    sshPassword = profile.sshPassword,
-                    proxyHost = "127.0.0.1",
-                    proxyPort = actualSoarPort,
-                    socksUsername = null,
-                    socksPassword = null,
-                    listenPort = proxyPort,
-                    listenHost = proxyHost,
-                    blockDirectDns = true,
-                    sshAuthType = profile.sshAuthType,
-                    sshPrivateKey = profile.sshPrivateKey,
-                    sshKeyPassphrase = profile.sshKeyPassphrase,
-                    remoteDnsHost = remoteDns,
-                    remoteDnsFallback = remoteDnsFallback
-                )
-            }
-            if (sshResult.isSuccess) break
-            if (attempt < SSH_OVER_TUNNEL_RETRIES) {
-                Log.w(TAG, "SSH over Soar attempt $attempt failed: ${sshResult.exceptionOrNull()?.message}, retrying...")
-                delay(1000L * attempt)
-            }
-        }
-        if (sshResult.isFailure) {
-            Log.w(TAG, "SSH over Soar failed — the Soar server must allow ${profile.sshHost}:${profile.sshPort} (soar-server -allow-ports / -allow-private)")
-            connectionManager.onVpnError(sshResult.exceptionOrNull()?.message ?: "Failed to start SSH tunnel over Soar")
-            SoarBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 100)) {
-            Log.e(TAG, "SSH SOCKS5 proxy failed to become ready on port $proxyPort")
-            connectionManager.onVpnError("SSH tunnel failed to start over Soar")
-            SshTunnelBridge.stop()
-            SoarBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Proxy-only mode: skip tun2socks
-        if (isProxyOnly) {
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: Soar+SSH SOCKS5 proxy ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 5: Start tun2socks pointing at SSH SOCKS5 on proxyPort
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            SshTunnelBridge.stop()
-            SoarBridge.stopClient()
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        delay(500)
-        Log.d(TAG, "Soar+SSH tunnel started")
-        finishConnection()
-    }
-
-    /**
      * Connect using DoH (DNS-over-HTTPS) tunnel type.
      * Order: Establish VPN interface (with app exclusion) -> Start DoH proxy -> Wait for ready -> tun2socks
      *
@@ -3142,120 +1714,6 @@ class SlipNetVpnService : VpnService() {
         finishConnection()
     }
 
-    /**
-     * Connect using Snowflake (Tor) tunnel type.
-     * Order: VPN interface (virtual DNS, addDisallowedApplication)
-     *        -> Start Snowflake PT + Tor + TorSocksBridge
-     *        -> Wait for Tor bootstrap (60s)
-     *        -> Wait for bridge ready -> tun2socks on bridge port
-     *
-     * Snowflake routes traffic through Tor's network using WebRTC volunteer proxies.
-     * TorSocksBridge handles CONNECT (chain to Tor SOCKS5) and FWD_UDP DNS
-     * (DNS-over-TCP through Tor).
-     */
-    private suspend fun connectSnowflake(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String) {
-        // Route SMART profiles to the Smart Connect orchestrator
-        if (profile.torBridgeLines.trim() == "SMART") {
-            connectSnowflakeSmart(profile, dnsServer)
-            return
-        }
-
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val torSocksPort = proxyPort + 1
-        val snowflakePtPort = proxyPort + 2
-
-        if (isProxyOnly) {
-            // Start proxy stack directly
-            val proxyResult = vpnRepository.startSnowflakeProxy(profile, snowflakePtPort, torSocksPort, proxyPort)
-            if (proxyResult.isFailure) {
-                connectionManager.onVpnError(proxyResult.exceptionOrNull()?.message ?: "Failed to start Snowflake proxy")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            // Wait for Tor to bootstrap (webtunnel/obfs4 can be slow)
-            if (!waitForTorReady(maxWaitMs = 300000)) {
-                connectionManager.onVpnError("Tor failed to bootstrap within timeout (${SnowflakeBridge.torBootstrapProgress}%)")
-                stopCurrentProxy()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-
-            if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
-                handleProxyStartupFailure(proxyPort)
-                return
-            }
-
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: Snowflake proxy stack ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Step 1: Start Snowflake proxy stack (Snowflake PT + Tor + TorSocksBridge)
-        // VPN interface is NOT established yet — no VPN key icon during bootstrap
-        val proxyResult = vpnRepository.startSnowflakeProxy(profile, snowflakePtPort, torSocksPort, proxyPort)
-        if (proxyResult.isFailure) {
-            connectionManager.onVpnError(proxyResult.exceptionOrNull()?.message ?: "Failed to start Snowflake proxy")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Step 2: Wait for Tor to bootstrap (webtunnel/obfs4 can be slow)
-        Log.i(TAG, "Waiting for Tor to bootstrap...")
-        if (!waitForTorReady(maxWaitMs = 300000)) {
-            connectionManager.onVpnError("Tor failed to bootstrap within timeout (${SnowflakeBridge.torBootstrapProgress}%)")
-            stopCurrentProxy()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-        Log.i(TAG, "Tor bootstrapped successfully")
-
-        // Step 3: Verify bridge is listening
-        if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
-            handleProxyStartupFailure(proxyPort)
-            return
-        }
-
-        // Step 4: Establish VPN interface now that Tor is ready (VPN key icon appears here)
-        vpnInterface = establishVpnInterface("10.255.255.2")
-        if (vpnInterface == null) {
-            connectionManager.onVpnError("Failed to establish VPN interface")
-            stopCurrentProxy()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Brief delay to let VPN routing settle
-        delay(200)
-
-        // Step 5: Start tun2socks pointing at TorSocksBridge port
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        Log.d(TAG, "Snowflake tunnel started")
-        finishConnection()
-    }
-
-    /**
-     * Smart Connect: tries multiple Tor transports sequentially until one works.
-     * Transport sequence: Direct → obfs4 → Meek Azure → Snowflake.
-     * On reconnect, SMART profiles fall back to built-in Snowflake (SnowflakeBridge
-     * treats "SMART" sentinel as built-in Snowflake).
-     */
 
     /**
      * Connect using a remote SOCKS5 proxy.
@@ -3687,138 +2145,21 @@ class SlipNetVpnService : VpnService() {
         finishConnection()
     }
 
-    private suspend fun connectSnowflakeSmart(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String) {
-        val proxyPort = preferencesDataStore.proxyListenPort.first()
-        val proxyHost = preferencesDataStore.proxyListenAddress.first()
-        val torSocksPort = proxyPort + 1
-        val snowflakePtPort = proxyPort + 2
-
-        data class SmartTransport(val label: String, val bridgeLines: String, val timeoutMs: Long)
-        val transports = listOf(
-            SmartTransport("Direct", "DIRECT", 30000),
-            SmartTransport("obfs4", net.hydra.tunnel.presentation.profiles.EditProfileViewModel.DEFAULT_OBFS4_BRIDGES, 60000),
-            SmartTransport("Meek Azure", net.hydra.tunnel.presentation.profiles.EditProfileViewModel.DEFAULT_MEEK_BRIDGE, 60000),
-            SmartTransport("Snowflake", "", 60000)
-        )
-
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        var success = false
-
-        for ((index, transport) in transports.withIndex()) {
-            Log.i(TAG, "Smart Connect: Trying ${transport.label} (${index + 1}/${transports.size})")
-
-            // Update notification with current transport attempt
-            val notification = notificationHelper.createSmartConnectNotification(
-                transport.label, index + 1, transports.size
-            )
-            notificationManager.notify(NotificationHelper.VPN_NOTIFICATION_ID, notification)
-
-            // Create modified profile with this transport's bridge lines
-            val modifiedProfile = profile.copy(torBridgeLines = transport.bridgeLines)
-
-            // Try starting proxy stack
-            val proxyResult = vpnRepository.startSnowflakeProxy(modifiedProfile, snowflakePtPort, torSocksPort, proxyPort)
-            if (proxyResult.isFailure) {
-                Log.w(TAG, "Smart Connect: ${transport.label} proxy start failed: ${proxyResult.exceptionOrNull()?.message}")
-                continue
-            }
-
-            // Wait for Tor to bootstrap with transport-specific timeout
-            if (waitForTorReady(maxWaitMs = transport.timeoutMs)) {
-                if (waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 100)) {
-                    Log.i(TAG, "Smart Connect: ${transport.label} succeeded!")
-                    success = true
-                    break
-                }
-            }
-
-            // This transport failed — stop proxy stack and try the next one
-            Log.w(TAG, "Smart Connect: ${transport.label} failed (bootstrap: ${SnowflakeBridge.torBootstrapProgress}%)")
-            TorSocksBridge.stop()
-            SnowflakeBridge.stopClient()
-        }
-
-        if (!success) {
-            connectionManager.onVpnError("Smart Connect: All transports failed")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        if (isProxyOnly) {
-            vpnRepository.setProxyConnected(profile)
-            Log.i(TAG, "Proxy-only mode: Smart Connect proxy stack ready on $proxyHost:$proxyPort")
-            finishConnection()
-            return
-        }
-
-        // Establish VPN interface now that a transport succeeded (VPN key icon appears here)
-        vpnInterface = establishVpnInterface("10.255.255.2")
-        if (vpnInterface == null) {
-            connectionManager.onVpnError("Failed to establish VPN interface")
-            stopCurrentProxy()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        // Brief delay to let VPN routing settle
-        delay(200)
-
-        // Start tun2socks pointing at TorSocksBridge port
-        val tun2socksResult = vpnRepository.startTun2Socks(profile, vpnInterface!!)
-        if (tun2socksResult.isFailure) {
-            connectionManager.onVpnError(tun2socksResult.exceptionOrNull()?.message ?: "Failed to start tunnel")
-            vpnInterface?.close()
-            vpnInterface = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-
-        Log.d(TAG, "Smart Connect tunnel started")
-        finishConnection()
-    }
-
-    /**
-     * Wait for Tor to finish bootstrapping (isTorReady == true).
-     */
-    private suspend fun waitForTorReady(maxWaitMs: Long = 90000): Boolean {
-        val startTime = System.currentTimeMillis()
-        while (System.currentTimeMillis() - startTime < maxWaitMs) {
-            if (SnowflakeBridge.isTorReady) return true
-            if (!SnowflakeBridge.isRunning()) {
-                Log.e(TAG, "Snowflake/Tor died during bootstrap")
-                return false
-            }
-            delay(1000)
-        }
-        return SnowflakeBridge.isTorReady
-    }
-
     /**
      * Handle proxy startup failure - common to both tunnel types.
      */
     private suspend fun handleProxyStartupFailure(port: Int) {
         val nativeRunning = when (currentTunnelType) {
-            TunnelType.SLIPSTREAM -> try { SlipstreamBridge.isNativeRunning() } catch (e: Exception) { false }
-            TunnelType.SLIPSTREAM_SSH -> try { SlipstreamBridge.isNativeRunning() } catch (e: Exception) { false }
             TunnelType.DNSTT -> try { DnsttBridge.isRunning() } catch (e: Exception) { false }
             TunnelType.NOIZDNS -> try { DnsttBridge.isRunning() } catch (e: Exception) { false }
-            TunnelType.VAYDNS -> try { VaydnsBridge.isRunning() } catch (e: Exception) { false }
             TunnelType.SSH -> SshTunnelBridge.isRunning()
             TunnelType.DNSTT_SSH -> try { DnsttBridge.isRunning() } catch (e: Exception) { false }
             TunnelType.NOIZDNS_SSH -> try { DnsttBridge.isRunning() } catch (e: Exception) { false }
-            TunnelType.VAYDNS_SSH -> try { VaydnsBridge.isRunning() } catch (e: Exception) { false }
             TunnelType.DOH -> DohBridge.isRunning()
-            TunnelType.NAIVE_SSH -> NaiveBridge.isRunning()
-            TunnelType.NAIVE -> NaiveBridge.isRunning()
-            TunnelType.SNOWFLAKE -> SnowflakeBridge.isRunning()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.isRunning()
             TunnelType.VLESS -> VlessBridge.isRunning()
             TunnelType.VMESS -> VmessBridge.isRunning()
             TunnelType.TROJAN -> TrojanBridge.isRunning()
-            TunnelType.SOAR, TunnelType.SOAR_SSH -> SoarBridge.isRunning()
         }
         Log.e(TAG, "Proxy failed to become ready on port $port, nativeRunning=$nativeRunning")
 
@@ -3942,54 +2283,6 @@ class SlipNetVpnService : VpnService() {
         }
     }
 
-    /**
-     * Wait for the QUIC connection to be established (handshake complete).
-     * This ensures the tunnel is fully ready before routing traffic through it.
-     */
-    private suspend fun waitForQuicReady(maxAttempts: Int, delayMs: Long): Boolean {
-        Log.d(TAG, "Waiting for QUIC connection to be ready (max ${maxAttempts * delayMs}ms)")
-
-        return kotlinx.coroutines.withContext(Dispatchers.IO) {
-            repeat(maxAttempts) { attempt ->
-                // Check if native client is still running
-                val nativeRunning = try {
-                    SlipstreamBridge.isNativeRunning()
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error checking native state: ${e.message}")
-                    true // Assume it's running if we can't check
-                }
-
-                if (!nativeRunning) {
-                    Log.e(TAG, "Native client stopped while waiting for QUIC (attempt ${attempt + 1})")
-                    return@withContext false
-                }
-
-                // Check if QUIC is ready
-                val quicReady = try {
-                    SlipstreamBridge.isQuicReady()
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error checking QUIC ready state: ${e.message}")
-                    false
-                }
-
-                if (quicReady) {
-                    Log.i(TAG, "QUIC connection ready after ${attempt + 1} attempts (${(attempt + 1) * delayMs}ms)")
-                    return@withContext true
-                }
-
-                if (attempt % 10 == 0) {
-                    Log.d(TAG, "QUIC not ready yet (attempt ${attempt + 1})")
-                }
-
-                if (attempt < maxAttempts - 1) {
-                    Thread.sleep(delayMs)
-                }
-            }
-
-            Log.w(TAG, "QUIC connection not ready after $maxAttempts attempts (${maxAttempts * delayMs}ms)")
-            false
-        }
-    }
 
     /**
      * Wait for the SOCKS5 proxy to be ready by checking if the port is listening.
@@ -4001,18 +2294,6 @@ class SlipNetVpnService : VpnService() {
             repeat(maxAttempts) { attempt ->
                 // Check if native client is still running based on tunnel type
                 val nativeRunning = when (currentTunnelType) {
-                    TunnelType.SLIPSTREAM -> try {
-                        SlipstreamBridge.isNativeRunning()
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error checking Slipstream native state: ${e.message}")
-                        true // Assume it's running if we can't check
-                    }
-                    TunnelType.SLIPSTREAM_SSH -> try {
-                        SlipstreamBridge.isNativeRunning()
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error checking Slipstream native state: ${e.message}")
-                        true
-                    }
                     TunnelType.DNSTT -> try {
                         DnsttBridge.isRunning()
                     } catch (e: Exception) {
@@ -4023,12 +2304,6 @@ class SlipNetVpnService : VpnService() {
                         DnsttBridge.isRunning()
                     } catch (e: Exception) {
                         Log.e(TAG, "Error checking NoizDNS state: ${e.message}")
-                        true
-                    }
-                    TunnelType.VAYDNS -> try {
-                        VaydnsBridge.isRunning()
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error checking VayDNS state: ${e.message}")
                         true
                     }
                     TunnelType.SSH -> {
@@ -4049,16 +2324,7 @@ class SlipNetVpnService : VpnService() {
                         Log.e(TAG, "Error checking NoizDNS state: ${e.message}")
                         true
                     }
-                    TunnelType.VAYDNS_SSH -> try {
-                        VaydnsBridge.isRunning()
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error checking VayDNS state: ${e.message}")
-                        true
-                    }
                     TunnelType.DOH -> DohBridge.isRunning()
-                    TunnelType.NAIVE_SSH -> NaiveBridge.isRunning()
-                    TunnelType.NAIVE -> NaiveBridge.isRunning()
-                    TunnelType.SNOWFLAKE -> SnowflakeBridge.isRunning()
                     TunnelType.SOCKS5 -> {
                         Socks5ProxyBridge.isRunning() || (0..3).any {
                             Socks5ProxyBridge.getInstance("chain-socks5-$it")?.isRunning() == true
@@ -4067,8 +2333,7 @@ class SlipNetVpnService : VpnService() {
                     TunnelType.VLESS -> VlessBridge.isRunning()
                     TunnelType.VMESS -> VmessBridge.isRunning()
                     TunnelType.TROJAN -> TrojanBridge.isRunning()
-                    TunnelType.SOAR, TunnelType.SOAR_SSH -> SoarBridge.isRunning()
-                }
+                        }
 
                 if (!nativeRunning) {
                     Log.e(TAG, "Native client stopped during startup (attempt ${attempt + 1}, type=$currentTunnelType)")
@@ -4103,40 +2368,13 @@ class SlipNetVpnService : VpnService() {
         }
     }
 
-    /**
-     * Wait for NaiveProxy to report readiness via its "Listening on" log line.
-     * Unlike waitForProxyReady (which opens a TCP connection), this checks the
-     * NaiveBridge.isReady flag set by the output reader thread. This avoids
-     * sending a non-SOCKS5 probe that causes ERR_SOCKS_CONNECTION_FAILED noise.
-     */
-    private suspend fun waitForNaiveReady(maxAttempts: Int = 30, delayMs: Long = 200): Boolean {
-        Log.d(TAG, "Waiting for NaiveProxy to become ready (max ${maxAttempts * delayMs}ms)")
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            repeat(maxAttempts) { attempt ->
-                if (!NaiveBridge.isRunning()) {
-                    Log.e(TAG, "NaiveProxy process died during startup (attempt ${attempt + 1})")
-                    return@withContext false
-                }
-                if (NaiveBridge.isReady) {
-                    Log.i(TAG, "NaiveProxy ready after ${attempt + 1} attempts (${(attempt + 1) * delayMs}ms)")
-                    return@withContext true
-                }
-                if (attempt < maxAttempts - 1) {
-                    Thread.sleep(delayMs)
-                }
-            }
-            Log.e(TAG, "NaiveProxy failed to become ready after $maxAttempts attempts")
-            false
-        }
-    }
 
     /**
-     * Start periodic health check to detect if the Rust client has crashed
+     * Start periodic health check to detect if the tunnel client has crashed
      * or if the connection has become stale.
      */
     private fun startHealthCheck() {
         healthCheckJob?.cancel()
-        quicDownChecks = 0
         healthCheckCount = 0
         dnsPoolDeadChecks = 0
         tunnelStallChecks = 0
@@ -4146,7 +2384,7 @@ class SlipNetVpnService : VpnService() {
 
         // Event-driven DNS pool death: react in ~8s instead of waiting 3 polls (45s).
         // The polled check in the loop below remains as a safety net.
-        if (currentTunnelType == TunnelType.DNSTT || currentTunnelType == TunnelType.NOIZDNS || currentTunnelType == TunnelType.VAYDNS) {
+        if (currentTunnelType == TunnelType.DNSTT || currentTunnelType == TunnelType.NOIZDNS) {
             DnsttSocksBridge.onDnsPoolDead = {
                 serviceScope.launch(Dispatchers.Main) {
                     if (healthCheckJob?.isActive == true) {
@@ -4176,35 +2414,10 @@ class SlipNetVpnService : VpnService() {
                     break
                 }
 
-                // For Slipstream types: check if QUIC connection is alive.
-                if (currentTunnelType == TunnelType.SLIPSTREAM || currentTunnelType == TunnelType.SLIPSTREAM_SSH) {
-                    if (SlipstreamBridge.isQuicReady()) {
-                        if (quicDownChecks > 0) {
-                            Log.i(TAG, "QUIC connection recovered after $quicDownChecks checks")
-                        }
-                        quicDownChecks = 0
-                    } else {
-                        quicDownChecks++
-                        Log.w(TAG, "QUIC not ready ($quicDownChecks/${QUIC_DOWN_THRESHOLD})")
-                        if (quicDownChecks >= QUIC_DOWN_THRESHOLD) {
-                            Log.e(TAG, "QUIC connection dead for ${quicDownChecks * HEALTH_CHECK_INTERVAL_MS}ms, triggering reconnect")
-                            quicDownChecks = 0
-                            launch(Dispatchers.Main) {
-                                handleTunnelFailure("QUIC connection lost")
-                            }
-                            break
-                        }
-                    }
-                }
-
                 // For SSH-based tunnels: actively probe the SSH session every ~30s.
                 val usesSsh = currentTunnelType == TunnelType.SSH ||
                         currentTunnelType == TunnelType.DNSTT_SSH ||
-                        currentTunnelType == TunnelType.NOIZDNS_SSH ||
-                        currentTunnelType == TunnelType.VAYDNS_SSH ||
-                        currentTunnelType == TunnelType.SOAR_SSH ||
-                        currentTunnelType == TunnelType.SLIPSTREAM_SSH ||
-                        currentTunnelType == TunnelType.NAIVE_SSH
+                        currentTunnelType == TunnelType.NOIZDNS_SSH
                 if (usesSsh && healthCheckCount % SSH_PROBE_INTERVAL == 0) {
                     val alive = SshTunnelBridge.probeSessionAlive()
                     if (!alive) {
@@ -4218,22 +2431,14 @@ class SlipNetVpnService : VpnService() {
 
                 // For tunnels with DNS worker pools: warn when all workers are dead.
                 val dnsPoolDead = when (currentTunnelType) {
-                    TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS -> DnsttSocksBridge.isDnsPoolDead()
-                    TunnelType.SLIPSTREAM -> SlipstreamSocksBridge.isDnsPoolDead()
-                    TunnelType.NAIVE -> NaiveSocksBridge.isDnsPoolDead()
-                    TunnelType.SSH, TunnelType.DNSTT_SSH, TunnelType.NOIZDNS_SSH,
-                    TunnelType.VAYDNS_SSH, TunnelType.SLIPSTREAM_SSH, TunnelType.NAIVE_SSH,
-                    TunnelType.SOAR_SSH -> SshTunnelBridge.isDnsPoolDead()
+                    TunnelType.DNSTT, TunnelType.NOIZDNS -> DnsttSocksBridge.isDnsPoolDead()
                     else -> false
                 }
                 if (dnsPoolDead) {
                     dnsPoolDeadChecks++
                     val isDnsTunneled = currentTunnelType in listOf(
                         TunnelType.DNSTT, TunnelType.DNSTT_SSH,
-                        TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH,
-                        TunnelType.VAYDNS, TunnelType.VAYDNS_SSH,
-                        TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH,
-                        TunnelType.SOAR, TunnelType.SOAR_SSH
+                        TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH
                     )
                     val threshold = if (isDnsTunneled) DNS_POOL_DEAD_THRESHOLD else DNS_POOL_DEAD_THRESHOLD_SOCKS
                     if (dnsPoolDeadChecks >= threshold) {
@@ -4252,9 +2457,6 @@ class SlipNetVpnService : VpnService() {
                 val isDnsTunneledStall = currentTunnelType in listOf(
                     TunnelType.DNSTT, TunnelType.DNSTT_SSH,
                     TunnelType.NOIZDNS, TunnelType.NOIZDNS_SSH,
-                    TunnelType.VAYDNS, TunnelType.VAYDNS_SSH,
-                    TunnelType.SLIPSTREAM, TunnelType.SLIPSTREAM_SSH,
-                    TunnelType.SOAR, TunnelType.SOAR_SSH
                 )
                 val stallCheckInterval = if (isDnsTunneledStall) TUNNEL_STALL_CHECK_INTERVAL else TUNNEL_STALL_CHECK_INTERVAL_SOCKS
                 val stallThreshold = if (isDnsTunneledStall) TUNNEL_STALL_THRESHOLD else TUNNEL_STALL_THRESHOLD_SOCKS
@@ -4290,11 +2492,10 @@ class SlipNetVpnService : VpnService() {
                 }
 
                 // Capacity exhaustion: all CONNECT semaphore slots stuck for >60s.
-                // This happens when the transport dies (e.g. QUIC) but localhost TCP
-                // sockets stay open, causing handshake reads to hang indefinitely.
+                // This happens when the transport dies but localhost TCP sockets
+                // stay open, causing handshake reads to hang indefinitely.
                 val capacityExhausted = when (currentTunnelType) {
-                    TunnelType.SLIPSTREAM -> SlipstreamSocksBridge.isCapacityExhausted()
-                    TunnelType.DNSTT, TunnelType.NOIZDNS, TunnelType.VAYDNS -> DnsttSocksBridge.isCapacityExhausted()
+                    TunnelType.DNSTT, TunnelType.NOIZDNS -> DnsttSocksBridge.isCapacityExhausted()
                     else -> false
                 }
                 if (capacityExhausted) {
@@ -4648,23 +2849,14 @@ class SlipNetVpnService : VpnService() {
                 if (isDnstt) {
                     DnsttBridge.stopClientBlocking()  // no-op if already stopped, but ensures port is released
                 }
-                val isVaydns = currentTunnelType in listOf(
-                    TunnelType.VAYDNS, TunnelType.VAYDNS_SSH
-                )
-                if (isVaydns) {
-                    VaydnsBridge.stopClientBlocking()  // no-op if already stopped, but ensures port is released
-                }
-                if (currentTunnelType == TunnelType.SOAR || currentTunnelType == TunnelType.SOAR_SSH) {
-                    SoarBridge.stopClientBlocking()  // no-op if already stopped, but ensures port is released
-                }
 
                 val proxyPort = preferencesDataStore.proxyListenPort.first()
                 val proxyHost = preferencesDataStore.proxyListenAddress.first()
                 var remoteDns = preferencesDataStore.getEffectiveRemoteDns().first()
                 var remoteDnsFallback = preferencesDataStore.getEffectiveRemoteDnsFallback().first()
 
-                // DNSTT+SSH / NoizDNS+SSH / VayDNS+SSH: default to server's local resolver (same override as initial connect)
-                if (currentTunnelType == TunnelType.DNSTT_SSH || currentTunnelType == TunnelType.NOIZDNS_SSH || currentTunnelType == TunnelType.VAYDNS_SSH) {
+                // DNSTT+SSH / NoizDNS+SSH: default to server's local resolver (same override as initial connect)
+                if (currentTunnelType == TunnelType.DNSTT_SSH || currentTunnelType == TunnelType.NOIZDNS_SSH) {
                     val dnsMode = preferencesDataStore.remoteDnsMode.first()
                     if (dnsMode == "default") {
                         remoteDns = "127.0.0.53"
@@ -4759,214 +2951,7 @@ class SlipNetVpnService : VpnService() {
                         handleTunnelFailure("failed to reconnect ${if (isNoizdns) "NoizDNS" else "DNSTT"}+SSH after network change")
                         return@launch
                     }
-                } else if (currentTunnelType == TunnelType.VAYDNS_SSH) {
-                    // VayDNS+SSH: restart VayDNS on internal port, then SSH on proxyPort
-                    val vaydnsPort = proxyPort + 1
-
-                    val vaydnsResult = vpnRepository.startVaydnsProxy(profile, portOverride = vaydnsPort, hostOverride = "127.0.0.1")
-                    if (vaydnsResult.isFailure) {
-                        Log.e(TAG, "Failed to restart VayDNS after network change", vaydnsResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect VayDNS+SSH after network change")
-                        return@launch
-                    }
-
-                    val actualVaydnsPort = VaydnsBridge.getClientPort()
-
-                    if (!waitForProxyReady(actualVaydnsPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "VayDNS proxy failed to restart")
-                        handleTunnelFailure("failed to reconnect VayDNS+SSH after network change")
-                        return@launch
-                    }
-
-                    vpnRepository.setCurrentTunnelType(currentTunnelType!!)
-
-                    // Connect SSH directly through the tunnel's local port
-                    configureSshBridge()
-                    val sshResult = withContext(Dispatchers.IO) {
-                        SshTunnelBridge.startOverProxy(
-                            sshHost = profile.sshHost,
-                            sshPort = profile.sshPort,
-                            sshUsername = profile.sshUsername,
-                            sshPassword = profile.sshPassword,
-                            proxyHost = "127.0.0.1",
-                            proxyPort = actualVaydnsPort,
-                            listenPort = proxyPort,
-                            listenHost = proxyHost,
-                            blockDirectDns = true,
-                            sshAuthType = profile.sshAuthType,
-                            sshPrivateKey = profile.sshPrivateKey,
-                            sshKeyPassphrase = profile.sshKeyPassphrase,
-                            remoteDnsHost = remoteDns,
-                            remoteDnsFallback = remoteDnsFallback
-                        )
-                    }
-                    if (sshResult.isFailure) {
-                        Log.e(TAG, "Failed to restart SSH over VayDNS after network change", sshResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect VayDNS+SSH after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 50)) {
-                        Log.e(TAG, "SSH SOCKS5 proxy failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect VayDNS+SSH after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.SOAR_SSH) {
-                    // Soar+SSH: restart Soar on internal port, then SSH through its SOCKS5 on proxyPort
-                    val soarResult = vpnRepository.startSoarProxy(
-                        profile, portOverride = proxyPort + 1, hostOverride = "127.0.0.1",
-                        resolverOverride = preferencesDataStore.parsedGlobalResolvers().takeIf { it.isNotEmpty() }
-                    )
-                    if (soarResult.isFailure) {
-                        Log.e(TAG, "Failed to restart Soar after network change", soarResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect Soar+SSH after network change")
-                        return@launch
-                    }
-
-                    val actualSoarPort = SoarBridge.getClientPort()
-
-                    if (!waitForProxyReady(actualSoarPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "Soar proxy failed to restart")
-                        handleTunnelFailure("failed to reconnect Soar+SSH after network change")
-                        return@launch
-                    }
-
-                    vpnRepository.setCurrentTunnelType(currentTunnelType!!)
-
-                    configureSshBridge()
-                    val sshResult = withContext(Dispatchers.IO) {
-                        SshTunnelBridge.startOverSocks5Proxy(
-                            sshHost = profile.sshHost,
-                            sshPort = profile.sshPort,
-                            sshUsername = profile.sshUsername,
-                            sshPassword = profile.sshPassword,
-                            proxyHost = "127.0.0.1",
-                            proxyPort = actualSoarPort,
-                            socksUsername = null,
-                            socksPassword = null,
-                            listenPort = proxyPort,
-                            listenHost = proxyHost,
-                            blockDirectDns = true,
-                            sshAuthType = profile.sshAuthType,
-                            sshPrivateKey = profile.sshPrivateKey,
-                            sshKeyPassphrase = profile.sshKeyPassphrase,
-                            remoteDnsHost = remoteDns,
-                            remoteDnsFallback = remoteDnsFallback
-                        )
-                    }
-                    if (sshResult.isFailure) {
-                        Log.e(TAG, "Failed to restart SSH over Soar after network change", sshResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect Soar+SSH after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 50)) {
-                        Log.e(TAG, "SSH SOCKS5 proxy failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect Soar+SSH after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.SLIPSTREAM_SSH) {
-                    // Slipstream+SSH: restart Slipstream on internal port, wait QUIC, then SSH on proxyPort
-                    val slipstreamPort = proxyPort + 1
-
-                    val slipResult = vpnRepository.startSlipstreamProxy(profile, portOverride = slipstreamPort, hostOverride = "127.0.0.1")
-                    if (slipResult.isFailure) {
-                        Log.e(TAG, "Failed to restart Slipstream after network change", slipResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect Slipstream+SSH after network change")
-                        return@launch
-                    }
-
-                    val actualSlipstreamPort = SlipstreamBridge.getClientPort()
-
-                    if (!waitForProxyReady(actualSlipstreamPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "Slipstream proxy failed to restart")
-                        handleTunnelFailure("failed to reconnect Slipstream+SSH after network change")
-                        return@launch
-                    }
-
-                    val quicReady = waitForQuicReady(maxAttempts = 50, delayMs = 100)
-                    if (!quicReady) {
-                        Log.w(TAG, "QUIC connection not ready after reconnect, continuing anyway")
-                    }
-
-                    vpnRepository.setCurrentTunnelType(TunnelType.SLIPSTREAM_SSH)
-
-                    configureSshBridge()
-                    val sshResult = withContext(Dispatchers.IO) {
-                        SshTunnelBridge.startOverProxy(
-                            sshHost = profile.sshHost,
-                            sshPort = profile.sshPort,
-                            sshUsername = profile.sshUsername,
-                            sshPassword = profile.sshPassword,
-                            proxyHost = "127.0.0.1",
-                            proxyPort = actualSlipstreamPort,
-                            listenPort = proxyPort,
-                            listenHost = proxyHost,
-                            blockDirectDns = true,
-                            sshAuthType = profile.sshAuthType,
-                            sshPrivateKey = profile.sshPrivateKey,
-                            sshKeyPassphrase = profile.sshKeyPassphrase,
-                            remoteDnsHost = remoteDns,
-                            remoteDnsFallback = remoteDnsFallback
-                        )
-                    }
-                    if (sshResult.isFailure) {
-                        Log.e(TAG, "Failed to restart SSH over Slipstream after network change", sshResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect Slipstream+SSH after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 50)) {
-                        Log.e(TAG, "SSH SOCKS5 proxy failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect Slipstream+SSH after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.SLIPSTREAM) {
-                    // Slipstream: restart proxy on internal port + bridge on proxyPort
-                    val slipstreamPort = proxyPort + 1
-
-                    val slipResult = vpnRepository.startSlipstreamProxy(profile, portOverride = slipstreamPort, hostOverride = "127.0.0.1")
-                    if (slipResult.isFailure) {
-                        Log.e(TAG, "Failed to restart Slipstream after network change", slipResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect Slipstream after network change")
-                        return@launch
-                    }
-
-                    val actualSlipstreamPort = SlipstreamBridge.getClientPort()
-
-                    if (!waitForProxyReady(actualSlipstreamPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "Slipstream proxy failed to restart")
-                        handleTunnelFailure("failed to reconnect Slipstream after network change")
-                        return@launch
-                    }
-
-                    val quicReady = waitForQuicReady(maxAttempts = 50, delayMs = 100)
-                    if (!quicReady) {
-                        Log.w(TAG, "QUIC not ready after reconnect, continuing anyway")
-                    }
-
-                    // Restart bridge on proxyPort (with auth for Dante)
-                    SlipstreamSocksBridge.dnsWorkerPoolSize = preferencesDataStore.dnsWorkerMode.first().poolSize
-                    val bridgeResult = vpnRepository.startSlipstreamSocksBridge(
-                        slipstreamPort = actualSlipstreamPort,
-                        slipstreamHost = "127.0.0.1",
-                        bridgePort = proxyPort,
-                        bridgeHost = proxyHost,
-                        socksUsername = profile.socksUsername,
-                        socksPassword = profile.socksPassword
-                    )
-                    if (bridgeResult.isFailure) {
-                        Log.e(TAG, "Failed to restart bridge after network change")
-                        handleTunnelFailure("failed to reconnect after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "Bridge failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.DNSTT || currentTunnelType == TunnelType.NOIZDNS) {
+} else if (currentTunnelType == TunnelType.DNSTT || currentTunnelType == TunnelType.NOIZDNS) {
                     // DNSTT / NoizDNS: restart tunnel on internal port + bridge on proxyPort
                     val dnsttPort = proxyPort + 1
                     val isNoizdns = currentTunnelType == TunnelType.NOIZDNS
@@ -5015,217 +3000,9 @@ class SlipNetVpnService : VpnService() {
                         handleTunnelFailure("failed to reconnect ${if (isNoizdns) "NoizDNS" else "DNSTT"} after network change")
                         return@launch
                     }
-                } else if (currentTunnelType == TunnelType.VAYDNS) {
-                    // VayDNS: restart tunnel on internal port + bridge on proxyPort
-                    val vaydnsPort = proxyPort + 1
-
-                    val vaydnsResult = vpnRepository.startVaydnsProxy(profile, portOverride = vaydnsPort, hostOverride = "127.0.0.1")
-                    if (vaydnsResult.isFailure) {
-                        Log.e(TAG, "Failed to restart VayDNS after network change", vaydnsResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect VayDNS after network change")
-                        return@launch
-                    }
-
-                    val actualVaydnsPort = VaydnsBridge.getClientPort()
-
-                    if (!waitForProxyReady(actualVaydnsPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "VayDNS proxy failed to restart on port $actualVaydnsPort")
-                        handleTunnelFailure("failed to reconnect VayDNS after network change")
-                        return@launch
-                    }
-
-                    // Restart bridge on proxyPort (with auth for Dante)
-                    DnsttSocksBridge.upstreamRunningCheck = { VaydnsBridge.isRunning() }
-                    DnsttSocksBridge.authoritativeMode = profile.dnsttAuthoritative
-                    DnsttSocksBridge.proxyOnlyMode = isProxyOnly
-                    DnsttSocksBridge.dnsWorkerPoolSize = preferencesDataStore.dnsWorkerMode.first().poolSize
-                    val bridgeResult = vpnRepository.startDnsttSocksBridge(
-                        dnsttPort = actualVaydnsPort,
-                        dnsttHost = "127.0.0.1",
-                        bridgePort = proxyPort,
-                        bridgeHost = proxyHost,
-                        socksUsername = profile.socksUsername,
-                        socksPassword = profile.socksPassword,
-                        dnsServer = remoteDns,
-                        dnsFallback = remoteDnsFallback
-                    )
-                    if (bridgeResult.isFailure) {
-                        Log.e(TAG, "Failed to restart VayDNS bridge after network change")
-                        handleTunnelFailure("failed to reconnect VayDNS after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "VayDNS bridge failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect VayDNS after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.SOAR) {
-                    // Soar: restart Soar on internal port + SOCKS5 bridge on proxyPort
-                    val soarResult = vpnRepository.startSoarProxy(
-                        profile, portOverride = proxyPort + 1, hostOverride = "127.0.0.1",
-                        resolverOverride = preferencesDataStore.parsedGlobalResolvers().takeIf { it.isNotEmpty() }
-                    )
-                    if (soarResult.isFailure) {
-                        Log.e(TAG, "Failed to restart Soar after network change", soarResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect Soar after network change")
-                        return@launch
-                    }
-
-                    val actualSoarPort = SoarBridge.getClientPort()
-
-                    if (!waitForProxyReady(actualSoarPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "Soar proxy failed to restart on port $actualSoarPort")
-                        handleTunnelFailure("failed to reconnect Soar after network change")
-                        return@launch
-                    }
-
-                    val authEnabled = preferencesDataStore.proxyAuthEnabled.first()
-                    val bridgeResult = withContext(Dispatchers.IO) {
-                        Socks5ProxyBridge.start(
-                            remoteHost = "127.0.0.1",
-                            remotePort = actualSoarPort,
-                            remoteUsername = null,
-                            remotePassword = null,
-                            listenPort = proxyPort,
-                            listenHost = proxyHost,
-                            dnsHost = remoteDns,
-                            localAuthUsername = if (authEnabled) preferencesDataStore.proxyAuthUsername.first().ifEmpty { null } else null,
-                            localAuthPassword = if (authEnabled) preferencesDataStore.proxyAuthPassword.first().ifEmpty { null } else null
-                        )
-                    }
-                    if (bridgeResult.isFailure) {
-                        Log.e(TAG, "Failed to restart Soar bridge after network change")
-                        handleTunnelFailure("failed to reconnect Soar after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 20, delayMs = 50)) {
-                        Log.e(TAG, "Soar bridge failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect Soar after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.NAIVE_SSH) {
-                    // NaiveProxy+SSH: restart NaiveProxy on internal port, then SSH on proxyPort
-                    val naivePort = proxyPort + 1
-
-                    val naiveResult = withContext(Dispatchers.IO) {
-                        NaiveBridge.start(
-                            context = this@SlipNetVpnService,
-                            listenPort = naivePort,
-                            listenHost = "127.0.0.1",
-                            serverHost = profile.domain,
-                            serverPort = profile.naivePort,
-                            username = profile.naiveUsername,
-                            password = profile.naivePassword,
-                                )
-                    }
-                    if (naiveResult.isFailure) {
-                        Log.e(TAG, "Failed to restart NaiveProxy after network change", naiveResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect NaiveProxy+SSH after network change")
-                        return@launch
-                    }
-
-                    if (!waitForNaiveReady(maxAttempts = 30, delayMs = 200)) {
-                        Log.e(TAG, "NaiveProxy failed to become ready after network change")
-                        handleTunnelFailure("failed to reconnect NaiveProxy+SSH after network change")
-                        return@launch
-                    }
-
-                    val naiveSshHost = if (profile.sshHost == "127.0.0.1" || profile.sshHost.isBlank()) {
-                        profile.domain
-                    } else {
-                        profile.sshHost
-                    }
-
-                    configureSshBridge()
-                    val blockDns = preferencesDataStore.preventDnsFallback.first()
-                    val sshResult = withContext(Dispatchers.IO) {
-                        SshTunnelBridge.startOverSocks5Proxy(
-                            sshHost = naiveSshHost,
-                            sshPort = profile.sshPort,
-                            sshUsername = profile.sshUsername,
-                            sshPassword = profile.sshPassword,
-                            proxyHost = "127.0.0.1",
-                            proxyPort = naivePort,
-                            socksUsername = null,
-                            socksPassword = null,
-                            listenPort = proxyPort,
-                            listenHost = proxyHost,
-                            blockDirectDns = blockDns,
-                            sshAuthType = profile.sshAuthType,
-                            sshPrivateKey = profile.sshPrivateKey,
-                            sshKeyPassphrase = profile.sshKeyPassphrase,
-                            remoteDnsHost = remoteDns,
-                            remoteDnsFallback = remoteDnsFallback,
-                            naiveMode = true
-                        )
-                    }
-                    if (sshResult.isFailure) {
-                        Log.e(TAG, "Failed to restart SSH over NaiveProxy after network change", sshResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect NaiveProxy+SSH after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 50)) {
-                        Log.e(TAG, "SSH SOCKS5 proxy failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect NaiveProxy+SSH after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.NAIVE) {
-                    // Standalone NaiveProxy: restart NaiveProxy on internal port, then bridge on proxyPort
-                    val naivePort = proxyPort + 1
-
-                    val naiveResult = withContext(Dispatchers.IO) {
-                        NaiveBridge.start(
-                            context = this@SlipNetVpnService,
-                            listenPort = naivePort,
-                            listenHost = "127.0.0.1",
-                            serverHost = profile.domain,
-                            serverPort = profile.naivePort,
-                            username = profile.naiveUsername,
-                            password = profile.naivePassword,
-                        )
-                    }
-                    if (naiveResult.isFailure) {
-                        Log.e(TAG, "Failed to restart NaiveProxy after network change", naiveResult.exceptionOrNull())
-                        handleTunnelFailure("failed to reconnect NaiveProxy after network change")
-                        return@launch
-                    }
-
-                    if (!waitForNaiveReady(maxAttempts = 30, delayMs = 200)) {
-                        Log.e(TAG, "NaiveProxy failed to become ready after network change")
-                        handleTunnelFailure("failed to reconnect NaiveProxy after network change")
-                        return@launch
-                    }
-
-                    val bridgeResult = vpnRepository.startNaiveSocksBridge(
-                        naivePort = naivePort,
-                        naiveHost = "127.0.0.1",
-                        bridgePort = proxyPort,
-                        bridgeHost = proxyHost,
-                        dnsServer = remoteDns,
-                        dnsFallback = remoteDnsFallback
-                    )
-                    if (bridgeResult.isFailure) {
-                        Log.e(TAG, "Failed to restart NaiveSocksBridge after network change")
-                        handleTunnelFailure("failed to reconnect NaiveProxy after network change")
-                        return@launch
-                    }
-
-                    if (!waitForProxyReady(proxyPort, maxAttempts = 30, delayMs = 50)) {
-                        Log.e(TAG, "NaiveSocksBridge failed to restart on port $proxyPort")
-                        handleTunnelFailure("failed to reconnect NaiveProxy after network change")
-                        return@launch
-                    }
-                } else {
+} else {
                     val proxyResult = when (currentTunnelType) {
                         TunnelType.DOH -> vpnRepository.startDohProxy(profile)
-                        TunnelType.SNOWFLAKE -> {
-                            val torSocksPort = proxyPort + 1
-                            val snowflakePtPort = proxyPort + 2
-                            vpnRepository.startSnowflakeProxy(profile, snowflakePtPort, torSocksPort, proxyPort)
-                        }
                         else -> Result.success(Unit) // handled above
                     }
                     if (proxyResult.isFailure) {
@@ -5274,26 +3051,8 @@ class SlipNetVpnService : VpnService() {
                     }
                 }
 
-                // Wait for tunnel to be re-established
-                if (currentTunnelType == TunnelType.SLIPSTREAM) {
-                    // QUIC wait already done during Slipstream reconnection above
-                    delay(500)
-                } else if (currentTunnelType == TunnelType.SLIPSTREAM_SSH) {
-                    // QUIC wait already done during Slipstream+SSH reconnection above
-                    delay(500)
-                } else if (currentTunnelType == TunnelType.SNOWFLAKE) {
-                    // Wait for Tor to re-bootstrap after network change
-                    if (!waitForTorReady(maxWaitMs = 90000)) {
-                        Log.e(TAG, "Tor failed to re-bootstrap after network change")
-                        handleTunnelFailure("Tor failed to reconnect after network change")
-                        return@launch
-                    }
-                } else if (currentTunnelType == TunnelType.NAIVE_SSH || currentTunnelType == TunnelType.NAIVE) {
-                    delay(500)
-                } else {
-                    // For DNSTT/DNSTT+SSH, give it a moment to re-establish
-                    delay(500)
-                }
+                // Give the tunnel a moment to re-establish
+                delay(500)
 
                 // Restart HTTP proxy if it was running before (stopped by stopCurrentProxy)
                 if (!HttpProxyServer.isRunning()) {
@@ -5370,16 +3129,6 @@ class SlipNetVpnService : VpnService() {
         }
 
         when (currentTunnelType) {
-            TunnelType.SLIPSTREAM -> {
-                Log.d(TAG, "Stopping Slipstream proxy and bridge")
-                SlipstreamSocksBridge.stop()
-                SlipstreamBridge.stopClient()
-            }
-            TunnelType.SLIPSTREAM_SSH -> {
-                Log.d(TAG, "Stopping Slipstream+SSH: SSH first, then Slipstream")
-                SshTunnelBridge.stop()
-                SlipstreamBridge.stopClient()
-            }
             TunnelType.DNSTT -> {
                 Log.d(TAG, "Stopping DNSTT proxy and bridge")
                 DnsttSocksBridge.onDnsPoolDead = null
@@ -5391,12 +3140,6 @@ class SlipNetVpnService : VpnService() {
                 DnsttSocksBridge.onDnsPoolDead = null
                 DnsttSocksBridge.stop()
                 DnsttBridge.stopClient()
-            }
-            TunnelType.VAYDNS -> {
-                Log.d(TAG, "Stopping VayDNS proxy and bridge")
-                DnsttSocksBridge.onDnsPoolDead = null
-                DnsttSocksBridge.stop()
-                VaydnsBridge.stopClient()
             }
             TunnelType.SSH -> {
                 Log.d(TAG, "Stopping SSH tunnel")
@@ -5414,29 +3157,9 @@ class SlipNetVpnService : VpnService() {
                 DnsttSocksBridge.stop()
                 DnsttBridge.stopClient()
             }
-            TunnelType.VAYDNS_SSH -> {
-                Log.d(TAG, "Stopping VayDNS+SSH: SSH first, then VayDNS")
-                SshTunnelBridge.stop()
-                VaydnsBridge.stopClient()
-            }
             TunnelType.DOH -> {
                 Log.d(TAG, "Stopping DoH proxy")
                 DohBridge.stop()
-            }
-            TunnelType.NAIVE_SSH -> {
-                Log.d(TAG, "Stopping NaiveProxy+SSH: SSH first, then NaiveProxy")
-                SshTunnelBridge.stop()
-                NaiveBridge.stop()
-            }
-            TunnelType.NAIVE -> {
-                Log.d(TAG, "Stopping standalone NaiveProxy: bridge first, then NaiveProxy")
-                NaiveSocksBridge.stop()
-                NaiveBridge.stop()
-            }
-            TunnelType.SNOWFLAKE -> {
-                Log.d(TAG, "Stopping Snowflake: TorSocksBridge first, then Snowflake+Tor")
-                TorSocksBridge.stop()
-                SnowflakeBridge.stopClient()
             }
             TunnelType.SOCKS5 -> {
                 Log.d(TAG, "Stopping SOCKS5 proxy bridge")
@@ -5454,16 +3177,6 @@ class SlipNetVpnService : VpnService() {
                 Log.d(TAG, "Stopping Trojan bridge")
                 TrojanBridge.stop()
             }
-            TunnelType.SOAR -> {
-                Log.d(TAG, "Stopping Soar: bridge first, then Soar")
-                Socks5ProxyBridge.stop()
-                SoarBridge.stopClient()
-            }
-            TunnelType.SOAR_SSH -> {
-                Log.d(TAG, "Stopping Soar+SSH: SSH first, then Soar")
-                SshTunnelBridge.stop()
-                SoarBridge.stopClient()
-            }
         }
     }
 
@@ -5472,24 +3185,16 @@ class SlipNetVpnService : VpnService() {
      */
     private fun clearVpnServiceRef() {
         when (currentTunnelType) {
-            TunnelType.SLIPSTREAM -> { SlipstreamBridge.proxyOnlyMode = false; SlipstreamBridge.setVpnService(null) }
-            TunnelType.SLIPSTREAM_SSH -> { SlipstreamBridge.proxyOnlyMode = false; SlipstreamBridge.setVpnService(null) }
             TunnelType.DNSTT -> DnsttBridge.setVpnService(null)
             TunnelType.NOIZDNS -> DnsttBridge.setVpnService(null)
-            TunnelType.VAYDNS -> { /* VayDNS: no VpnService reference to clear */ }
             TunnelType.SSH -> { /* SSH-only: no bridge reference to clear */ }
             TunnelType.DNSTT_SSH -> DnsttBridge.setVpnService(null)
             TunnelType.NOIZDNS_SSH -> DnsttBridge.setVpnService(null)
-            TunnelType.VAYDNS_SSH -> { /* VayDNS+SSH: no VpnService reference to clear */ }
             TunnelType.DOH -> { /* DOH: no bridge reference to clear */ }
-            TunnelType.NAIVE_SSH -> { /* NaiveProxy+SSH: no bridge reference to clear */ }
-            TunnelType.NAIVE -> { /* NaiveProxy standalone: no bridge reference to clear */ }
-            TunnelType.SNOWFLAKE -> { /* Snowflake: no bridge reference to clear */ }
             TunnelType.SOCKS5 -> { /* SOCKS5: no bridge reference to clear */ }
             TunnelType.VLESS -> { /* VLESS: no VpnService reference to clear */ }
             TunnelType.VMESS -> { /* VMess: no VpnService reference to clear */ }
             TunnelType.TROJAN -> { /* Trojan: no VpnService reference to clear */ }
-            TunnelType.SOAR, TunnelType.SOAR_SSH -> { /* Soar: no VpnService reference to clear */ }
         }
     }
 
@@ -5504,25 +3209,16 @@ class SlipNetVpnService : VpnService() {
         }
 
         return when (currentTunnelType) {
-            TunnelType.SLIPSTREAM -> SlipstreamBridge.isClientHealthy() && SlipstreamSocksBridge.isClientHealthy()
-            TunnelType.SLIPSTREAM_SSH -> SlipstreamBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
             TunnelType.DNSTT -> DnsttBridge.isClientHealthy() && DnsttSocksBridge.isClientHealthy()
             TunnelType.NOIZDNS -> DnsttBridge.isClientHealthy() && DnsttSocksBridge.isClientHealthy()
-            TunnelType.VAYDNS -> VaydnsBridge.isClientHealthy() && DnsttSocksBridge.isClientHealthy()
             TunnelType.SSH -> SshTunnelBridge.isClientHealthy()
             TunnelType.DNSTT_SSH -> DnsttBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
             TunnelType.NOIZDNS_SSH -> DnsttBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
-            TunnelType.VAYDNS_SSH -> VaydnsBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
             TunnelType.DOH -> DohBridge.isClientHealthy()
-            TunnelType.NAIVE_SSH -> NaiveBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
-            TunnelType.NAIVE -> NaiveBridge.isClientHealthy() && NaiveSocksBridge.isClientHealthy()
-            TunnelType.SNOWFLAKE -> SnowflakeBridge.isClientHealthy() && TorSocksBridge.isClientHealthy()
             TunnelType.SOCKS5 -> Socks5ProxyBridge.isRunning() && Socks5ProxyBridge.isClientHealthy()
             TunnelType.VLESS -> VlessBridge.isRunning() && VlessBridge.isClientHealthy()
             TunnelType.VMESS -> VmessBridge.isRunning() && VmessBridge.isClientHealthy()
             TunnelType.TROJAN -> TrojanBridge.isRunning() && TrojanBridge.isClientHealthy()
-            TunnelType.SOAR -> SoarBridge.isClientHealthy() && Socks5ProxyBridge.isClientHealthy()
-            TunnelType.SOAR_SSH -> SoarBridge.isClientHealthy() && SshTunnelBridge.isClientHealthy()
         }
     }
 
@@ -5557,21 +3253,14 @@ class SlipNetVpnService : VpnService() {
 
         val needsSelfExclusion = currentTunnelType == TunnelType.DNSTT ||
                 currentTunnelType == TunnelType.NOIZDNS ||
-                currentTunnelType == TunnelType.VAYDNS ||
                 currentTunnelType == TunnelType.SSH ||
                 currentTunnelType == TunnelType.DNSTT_SSH ||
                 currentTunnelType == TunnelType.NOIZDNS_SSH ||
-                currentTunnelType == TunnelType.VAYDNS_SSH ||
                 currentTunnelType == TunnelType.DOH ||
-                currentTunnelType == TunnelType.SLIPSTREAM ||
-                currentTunnelType == TunnelType.SLIPSTREAM_SSH ||
-                currentTunnelType == TunnelType.NAIVE_SSH ||
-                currentTunnelType == TunnelType.NAIVE ||
-                currentTunnelType == TunnelType.SNOWFLAKE ||
                 currentTunnelType == TunnelType.SOCKS5 ||
                 currentTunnelType == TunnelType.VLESS ||
-                currentTunnelType == TunnelType.SOAR ||
-                currentTunnelType == TunnelType.SOAR_SSH
+                currentTunnelType == TunnelType.VMESS ||
+                currentTunnelType == TunnelType.TROJAN
 
         val splitEnabled = preferencesDataStore.splitTunnelingEnabled.first()
         val splitMode = preferencesDataStore.splitTunnelingMode.first()
@@ -5852,7 +3541,7 @@ class SlipNetVpnService : VpnService() {
 
         // Cancel any in-progress reconnection immediately — before the coroutine.
         // This prevents a race where the reconnect coroutine is mid-flight in native
-        // code (e.g., starting Slipstream on port 1081) while disconnect also tries
+        // code (e.g., starting the tunnel proxy on port 1081) while disconnect also tries
         // to stop/start, leading to "port already in use" on the next connect.
         reconnectDebounceJob?.cancel()
         reconnectDebounceJob = null
@@ -5866,11 +3555,9 @@ class SlipNetVpnService : VpnService() {
         stateObserverJob = null
 
         // Reset accumulated traffic stats so next connection starts fresh
-        SlipstreamSocksBridge.resetTrafficStats()
         DnsttSocksBridge.resetTrafficStats()
         SshTunnelBridge.resetTrafficStats()
         Socks5ProxyBridge.resetTrafficStats()
-        NaiveSocksBridge.resetTrafficStats()
 
         disconnectJob = serviceScope.launch {
             Log.i(TAG, "Disconnecting VPN")
@@ -5887,8 +3574,8 @@ class SlipNetVpnService : VpnService() {
      * Handle tunnel failure with seamless reconnect, kill switch, and auto-reconnect support.
      *
      * First tries a lightweight "seamless reconnect": restarts only the proxy while keeping
-     * the TUN interface and tun2socks alive. This handles transient failures such as QUIC
-     * idle timeouts on devices where the OS throttles background network (e.g. Chinese OEM
+     * the TUN interface and tun2socks alive. This handles transient failures such as idle
+     * timeouts on devices where the OS throttles background network (e.g. Chinese OEM
      * phones like Honor/Huawei), causing keepalive pings to fail and the transport connection
      * to drop. Seamless reconnect minimizes the traffic gap — tun2socks buffers/retries
      * connections until the new proxy is ready.
@@ -5903,9 +3590,7 @@ class SlipNetVpnService : VpnService() {
         val tunnelAlive = if (isProxyOnly) true else HevSocks5Tunnel.isRunning()
         val isDnstt = currentTunnelType in listOf(
             TunnelType.DNSTT, TunnelType.NOIZDNS,
-            TunnelType.DNSTT_SSH, TunnelType.NOIZDNS_SSH,
-            TunnelType.VAYDNS, TunnelType.VAYDNS_SSH,
-            TunnelType.SOAR, TunnelType.SOAR_SSH
+            TunnelType.DNSTT_SSH, TunnelType.NOIZDNS_SSH
         )
         val maxSeamless = if (isDnstt) MAX_SEAMLESS_RECONNECTS_DNSTT else MAX_SEAMLESS_RECONNECTS
         if (tunnelAlive && seamlessReconnectAttempts < maxSeamless

@@ -614,9 +614,8 @@ class SshTunnelInstance(val instanceId: String = "default") {
         sshKeyPassphrase: String = "",
         remoteDnsHost: String = "8.8.8.8",
         remoteDnsFallback: String = "1.1.1.1",
-        naiveMode: Boolean = false
     ): Result<Unit> {
-        val proxyLabel = if (naiveMode) "NaiveProxy" else "SOCKS5"
+        val proxyLabel = "SOCKS5"
         Log.i(TAG, "========================================")
         Log.i(TAG, "Starting SSH tunnel (over $proxyLabel SOCKS5 proxy)")
         Log.i(TAG, "  SSH target: $sshHost:$sshPort")
@@ -655,17 +654,13 @@ class SshTunnelInstance(val instanceId: String = "default") {
             }
 
             // Set up SOCKS5 proxy
-            val proxy: com.jcraft.jsch.Proxy = if (naiveMode) {
-                // NaiveProxy: use custom SOCKS5 proxy (NO_AUTH only, proper ATYP, logging)
-                NaiveSocksProxy(proxyHost, proxyPort)
-            } else {
+            val proxy: com.jcraft.jsch.Proxy =
                 // Generic SOCKS5: use JSch's ProxySOCKS5 (with optional auth)
                 ProxySOCKS5(proxyHost, proxyPort).also { p ->
                     if (!socksUsername.isNullOrBlank() && !socksPassword.isNullOrBlank()) {
                         p.setUserPasswd(socksUsername, socksPassword)
                     }
                 }
-            }
             newSession.setProxy(proxy)
             applySessionConfig(newSession)
             newSession.connect(CONNECT_TIMEOUT_MS)

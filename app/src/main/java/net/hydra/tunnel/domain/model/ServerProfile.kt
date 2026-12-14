@@ -1,7 +1,5 @@
 package net.hydra.tunnel.domain.model
 
-import net.hydra.tunnel.BuildConfig
-
 data class ServerProfile(
     val id: Long = 0,
     val name: String,
@@ -221,37 +219,22 @@ enum class CongestionControl(val value: String) {
 }
 
 enum class TunnelType(val value: String, val displayName: String) {
-    SLIPSTREAM("slipstream", "Slipstream"),
-    SLIPSTREAM_SSH("slipstream_ssh", "Slipstream + SSH"),
     DNSTT("dnstt", "DNSTT"),
     DNSTT_SSH("dnstt_ssh", "DNSTT + SSH"),
     NOIZDNS("sayedns", "NoizDNS"),
     NOIZDNS_SSH("sayedns_ssh", "NoizDNS + SSH"),
     SSH("ssh", "SSH"),
     DOH("doh", "DOH (DNS over HTTPS)"),
-    SNOWFLAKE("snowflake", "Tor"),
-    NAIVE_SSH("naive_ssh", "NaiveProxy + SSH"),
-    NAIVE("naive", "NaiveProxy"),
     SOCKS5("socks5", "SOCKS5 Proxy"),
-    VAYDNS("vaydns", "VayDNS"),
-    VAYDNS_SSH("vaydns_ssh", "VayDNS + SSH"),
     VLESS("vless", "VLESS"),
     VMESS("vmess", "VMess"),
-    TROJAN("trojan", "Trojan"),
-    SOAR("soar", "Soar"),
-    SOAR_SSH("soar_ssh", "Soar + SSH");
+    TROJAN("trojan", "Trojan");
 
     companion object {
         fun fromValue(value: String): TunnelType {
             return entries.find { it.value == value } ?: DNSTT
         }
     }
-}
-
-fun TunnelType.isAvailable(): Boolean = when (this) {
-    TunnelType.SNOWFLAKE -> BuildConfig.INCLUDE_TOR
-    TunnelType.NAIVE, TunnelType.NAIVE_SSH -> BuildConfig.INCLUDE_NAIVE
-    else -> true
 }
 
 enum class SshAuthType(val value: String) {

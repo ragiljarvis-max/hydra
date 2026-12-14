@@ -66,7 +66,7 @@ object DnsttBridge {
         Log.i(TAG, "Starting DNSTT client")
         Log.i(TAG, "  DNS Server: $dnsServer")
         Log.i(TAG, "  Tunnel Domain: $tunnelDomain")
-        Log.i(TAG, "  Public Key: ${publicKey.take(16)}...")
+        Log.i(TAG, "  Public Key: ${net.hydra.tunnel.util.SessionDetails.maskKey(publicKey)}")
         Log.i(TAG, "  Listen: $listenHost:$listenPort")
         Log.i(TAG, "  Authoritative Mode: $authoritativeMode")
         Log.i(TAG, "  NoizMode: $noizMode")
@@ -82,6 +82,17 @@ object DnsttBridge {
         }
         if (publicKey.isBlank()) {
             return Result.failure(IllegalArgumentException("Public key is required"))
+        }
+        // The Go side decodes this hex without checking it and panics on a bad
+        // length, which aborts the process instead of returning an error.
+        // Validate here so a malformed key is a normal failure, not a crash.
+        val keyHex = publicKey.trim()
+        if (keyHex.length != 64 || !keyHex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Public key must be 64 hex characters (32 bytes), got ${keyHex.length}"
+                )
+            )
         }
 
         // Stop any existing client (non-blocking — old Go instance drains on its own)
@@ -173,6 +184,13 @@ object DnsttBridge {
             Log.e(TAG, "Failed to start DNSTT client", e)
             client = null
             Result.failure(e)
+        } catch (t: Throwable) {
+            // A Go panic inside libgojni surfaces here as an Error, not an
+            // Exception. Catching only Exception let it reach the default
+            // handler → abort() → SIGABRT → force close with no crash file.
+            Log.e(TAG, "DNSTT client failed with ${t.javaClass.name}: ${t.message}")
+            client = null
+            Result.failure(IllegalStateException("DNSTT engine error: ${t.message}", t))
         }
     }
 

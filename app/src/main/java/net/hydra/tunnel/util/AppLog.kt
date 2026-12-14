@@ -98,7 +98,6 @@ object AppLog {
         "DnsttSocksBridge",
         "SshTunnelBridge",
         "SlipNetVpnService",
-        "KotlinTunnelManager",
         "NaiveSocksBridge",
         "TorSocksBridge",
         "SlipstreamBridge",

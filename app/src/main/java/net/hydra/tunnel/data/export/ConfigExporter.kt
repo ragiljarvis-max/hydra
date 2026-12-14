@@ -34,25 +34,16 @@ class ConfigExporter @Inject constructor() {
         /** Scheme for password-encrypted multi-profile bundles (see [exportAllProfilesEncrypted]). */
         const val BUNDLE_ENCRYPTED_SCHEME = "hydra-bundle-enc://"
         const val VERSION = "31"
-        const val MODE_SLIPSTREAM = "ss"
-        const val MODE_SLIPSTREAM_SSH = "slipstream_ssh"
         const val MODE_DNSTT = "dnstt"
         const val MODE_DNSTT_SSH = "dnstt_ssh"
         const val MODE_NOIZDNS = "sayedns"
         const val MODE_NOIZDNS_SSH = "sayedns_ssh"
         const val MODE_SSH = "ssh"
         const val MODE_DOH = "doh"
-        const val MODE_SNOWFLAKE = "snowflake"
-        const val MODE_NAIVE_SSH = "naive_ssh"
-        const val MODE_NAIVE = "naive"
         const val MODE_SOCKS5 = "socks5"
-        const val MODE_VAYDNS = "vaydns"
-        const val MODE_VAYDNS_SSH = "vaydns_ssh"
         const val MODE_VLESS = "vless"
         const val MODE_VMESS = "vmess"
         const val MODE_TROJAN = "trojan"
-        const val MODE_SOAR = "soar"
-        const val MODE_SOAR_SSH = "soar_ssh"
         private const val FIELD_DELIMITER = "|"
         private const val RESOLVER_DELIMITER = ","
         private const val RESOLVER_PART_DELIMITER = ":"
@@ -160,25 +151,16 @@ class ConfigExporter @Inject constructor() {
         }
 
         val tunnelTypeStr = when (profile.tunnelType) {
-            TunnelType.SLIPSTREAM -> MODE_SLIPSTREAM
-            TunnelType.SLIPSTREAM_SSH -> MODE_SLIPSTREAM_SSH
             TunnelType.DNSTT -> MODE_DNSTT
             TunnelType.DNSTT_SSH -> MODE_DNSTT_SSH
             TunnelType.NOIZDNS -> MODE_NOIZDNS
             TunnelType.NOIZDNS_SSH -> MODE_NOIZDNS_SSH
             TunnelType.SSH -> MODE_SSH
             TunnelType.DOH -> MODE_DOH
-            TunnelType.SNOWFLAKE -> MODE_SNOWFLAKE
-            TunnelType.NAIVE_SSH -> MODE_NAIVE_SSH
-            TunnelType.NAIVE -> MODE_NAIVE
             TunnelType.SOCKS5 -> MODE_SOCKS5
-            TunnelType.VAYDNS -> MODE_VAYDNS
-            TunnelType.VAYDNS_SSH -> MODE_VAYDNS_SSH
             TunnelType.VLESS -> MODE_VLESS
             TunnelType.VMESS -> MODE_VMESS
             TunnelType.TROJAN -> MODE_TROJAN
-            TunnelType.SOAR -> MODE_SOAR
-            TunnelType.SOAR_SSH -> MODE_SOAR_SSH
         }
 
         // When hideResolvers is true, leave position 4 empty so old versions (v1-v16)
@@ -207,7 +189,7 @@ class ConfigExporter @Inject constructor() {
             sanitize(profile.dnsttPublicKey),
             sanitize(profile.socksUsername ?: ""),
             sanitize(profile.socksPassword ?: ""),
-            if (profile.tunnelType == TunnelType.SSH || profile.tunnelType == TunnelType.DNSTT_SSH || profile.tunnelType == TunnelType.SLIPSTREAM_SSH || profile.tunnelType == TunnelType.NAIVE_SSH || profile.tunnelType == TunnelType.VAYDNS_SSH || profile.tunnelType == TunnelType.SOAR_SSH) "1" else "0",
+            if (profile.tunnelType == TunnelType.SSH || profile.tunnelType == TunnelType.DNSTT_SSH || profile.tunnelType == TunnelType.NOIZDNS_SSH) "1" else "0",
             sanitize(profile.sshUsername),
             sanitize(profile.sshPassword),
             profile.sshPort.toString(),
@@ -289,11 +271,9 @@ class ConfigExporter @Inject constructor() {
             // profile.domain (the WS Host). Replaces the legacy position-71
             // field that v25–v27 used.
             sanitize(profile.vlessSni),
-            // v29: Soar resolver discovery, discovery country, TCP/53 mode
             if (profile.soarDiscovery) "1" else "0",
             sanitize(profile.soarCountry),
             sanitize(profile.soarTcpMode),
-            // v30: Soar discovery list ("soar", "app" or "custom") and the custom list
             sanitize(profile.soarDiscoveryList),
             sanitize(profile.soarDiscoveryCustom),
             // v31: VLESS Reality parameters (stored for round-trip; Reality is
