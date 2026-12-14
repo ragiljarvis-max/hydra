@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v2.6.3 (code 88) — bukti versi di About + crashlog fix lanjutan
+
+- About dialog: baris versi sekarang bisa di-tap untuk menyalin versi lengkap
+  (`v2.6.3 (code 88)`) ke clipboard, plus badge yang menunjukkan build yang
+  benar-benar berjalan — supaya "APK lama ikut ke device" bisa dideteksi
+  langsung dari HP tanpa adb.
+- Rebuild penuh supaya perbaikan v2.6.1/v2.6.2 (crashlog handler) benar-benar
+  terpasang dalam satu APK — versi sebelumnya bisa jadi campuran.
+
 ## v2.6.1 (code 86) — DNSTT force close: crashlog nyata + example kedua
 
 Gejala yang dilaporkan: connect DNSTT → force close, **tidak ada** `.txt` di
