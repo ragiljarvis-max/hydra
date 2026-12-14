@@ -21,6 +21,20 @@ class SlipNetApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * The crash handler goes here rather than in onCreate: a subclass that
+     * fails before onCreate would otherwise die silently, and that is exactly
+     * the case a crash report is needed for.
+     */
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        try {
+            net.hydra.tunnel.util.CrashHandler.install(this)
+        } catch (t: Throwable) {
+            android.util.Log.e("SlipNetApp", "CrashHandler install failed: ${t.message}")
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()

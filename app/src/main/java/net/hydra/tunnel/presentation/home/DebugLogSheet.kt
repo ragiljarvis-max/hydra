@@ -16,12 +16,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,6 +58,7 @@ fun DebugLogSheet(onDismiss: () -> Unit) {
     }
 
     val lines by AppLog.lines.collectAsState()
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val clipboardManager = LocalClipboardManager.current
 
@@ -104,6 +107,22 @@ fun DebugLogSheet(onDismiss: () -> Unit) {
                         Icon(
                             Icons.Default.ContentCopy,
                             contentDescription = "Copy logs",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = {
+                        // Write the buffer to Downloads as a .txt the user can
+                        // attach to a message. Logcat is not an option: pulling
+                        // it needs adb, which the users who report bugs do not
+                        // have.
+                        net.hydra.tunnel.util.LogExporter.saveToDownloads(
+                            context,
+                            lines.joinToString("\n") { it.raw }
+                        )
+                    }) {
+                        Icon(
+                            Icons.Default.Save,
+                            contentDescription = "Save logs to .txt",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

@@ -176,4 +176,13 @@ object AppLog {
             _lines.value = emptyList()
         }
     }
+
+    /**
+     * A copy of the current buffer, for the crash handler.
+     *
+     * Unlike [lines] this never depends on an observer being registered: when
+     * the process is dying there is no UI to subscribe, and those last lines are
+     * exactly what the report needs.
+     */
+    fun snapshot(): List<LogEntry> = synchronized(buffer) { ArrayList(buffer) }
 }

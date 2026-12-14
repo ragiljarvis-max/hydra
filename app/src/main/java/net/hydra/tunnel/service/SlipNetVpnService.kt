@@ -582,6 +582,16 @@ class SlipNetVpnService : VpnService() {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
+            } catch (t: Throwable) {
+                // Errors such as StackOverflowError or OutOfMemoryError are not
+                // Exceptions. Letting them escape would kill the process with no
+                // in-app trace, which is exactly what a force close looks like
+                // from the user's side, so report them and shut down cleanly.
+                Log.e(TAG, "Fatal error during connection: ${t::class.java.name}", t as? Exception)
+                connectionManager.onVpnError("Fatal error: ${t::class.java.simpleName}")
+                runCatching { cleanupConnection() }
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                runCatching { stopSelf() }
             }
         }
     }

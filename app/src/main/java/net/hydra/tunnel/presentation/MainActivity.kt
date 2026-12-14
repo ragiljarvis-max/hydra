@@ -80,6 +80,12 @@ class MainActivity : ComponentActivity() {
                     val navController = rememberNavController()
                     NavGraph(navController = navController)
                 }
+                // A report from a previous run, shown once. Without it the file
+                // sits in a directory most users cannot reach, and a force close
+                // goes unreported.
+                CrashReportDialog {
+                    net.hydra.tunnel.util.CrashHandler.clearPendingReport(this)
+                }
             }
         }
     }
