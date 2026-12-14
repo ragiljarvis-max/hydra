@@ -2,7 +2,8 @@
 // implementation in dnstt/dns/golden_test.go and prints hex, one per line, in a
 // fixed order. A shell script diffs this against the Go output.
 //
-// Run: goose run parity.goose
+// Run (Goose is whole-program: concat hydra_dns.goose minus its demo main with
+// this file — scripts/parity.sh does it): scripts/parity.sh
 
 fn hex_digit(v: u8) -> u8 {
     if v < 10 {
@@ -13,7 +14,11 @@ fn hex_digit(v: u8) -> u8 {
 
 fn print_hex(label: const u8[:], data: const u8[:]) {
     var line: u8[>..] = [];
-    line.push_str(label);
+    var li = 0;
+    while li < label.len as i32 {
+        line.push(label[li]);
+        li = li + 1;
+    }
     line.push(124);  // '|'
     var i = 0;
     while i < data.len as i32 {
