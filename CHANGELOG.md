@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v2.6.4 (code 89) — parity harness dnstt vs Goose port
+
+- Parity harness wire codec dnstt (Go, referensi) vs port Goose: **9/9 vektor
+  golden identik byte-per-byte** (8 nama + 1 query TXT). Jalankan
+  `scripts/parity.sh` kapan saja; gagal = port Goose menyimpang dari wire.
+- `dnstt/dns/golden_test.go` (submodule): vektor golden sisi Go.
+- `goose/dnstt/parity.goose`: fix `push_str` (tidak ada di Goose) → loop append byte.
+- APK built full Debug arm64/armv7/x86_64/universal, dipiket ke `bin/V2.6.4/`.
+
 ## v2.6.3 (code 88) — bukti versi di About + crashlog fix lanjutan
 
 - About dialog: baris versi sekarang bisa di-tap untuk menyalin versi lengkap
