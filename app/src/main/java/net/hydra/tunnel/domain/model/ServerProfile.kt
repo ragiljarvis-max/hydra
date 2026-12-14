@@ -16,6 +16,8 @@ data class ServerProfile(
     val socksUsername: String? = null,
     val socksPassword: String? = null,
     val isActive: Boolean = false,
+    /** Ships with the app; the UI must not let it be deleted. */
+    val isExample: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     // Tunnel type selection (DNSTT is more stable)

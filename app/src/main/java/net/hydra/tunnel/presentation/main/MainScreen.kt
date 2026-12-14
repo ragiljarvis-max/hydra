@@ -774,7 +774,13 @@ fun MainScreen(
                                         onClick = { viewModel.setActiveProfile(profile) },
                                         onEditClick = { onNavigateToEditProfile(profile.id) },
                                         onDeleteClick = {
-                                            if (isConnected) {
+                                            if (profile.isExample) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        "${profile.name} is a built-in example and cannot be deleted"
+                                                    )
+                                                }
+                                            } else if (isConnected) {
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
                                                         "Disconnect VPN before deleting this profile"

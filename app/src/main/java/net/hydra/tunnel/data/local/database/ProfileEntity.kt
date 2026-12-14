@@ -332,6 +332,10 @@ data class ProfileEntity(
     @ColumnInfo(name = "trojan_sni", defaultValue = "")
     val trojanSni: String = "",
 
+    // Built-in example profiles ship with the app and cannot be deleted.
+    @ColumnInfo(name = "is_example", defaultValue = "0")
+    val isExample: Boolean = false,
+
     @ColumnInfo(name = "trojan_allow_insecure", defaultValue = "1")
     val trojanAllowInsecure: Boolean = true
 )

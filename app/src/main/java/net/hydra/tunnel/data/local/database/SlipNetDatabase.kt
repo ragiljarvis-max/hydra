@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ProfileEntity::class, ChainEntity::class],
-    version = 45,
+    version = 46,
     exportSchema = true
 )
 abstract class SlipNetDatabase : RoomDatabase() {
@@ -645,6 +645,12 @@ abstract class SlipNetDatabase : RoomDatabase() {
         }
 
         /** v2.5.7: VMess, Trojan, and the VLESS Reality parameter set. */
+        val MIGRATION_45_46 = object : Migration(45, 46) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN is_example INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_44_45 = object : Migration(44, 45) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE server_profiles ADD COLUMN vless_reality_public_key TEXT NOT NULL DEFAULT ''")

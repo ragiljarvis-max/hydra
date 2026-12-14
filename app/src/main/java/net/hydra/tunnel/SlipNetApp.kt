@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import net.hydra.tunnel.data.local.ExampleProfileSeeder
 import net.hydra.tunnel.data.local.datastore.PreferencesDataStore
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,7 @@ import javax.inject.Inject
 class SlipNetApp : Application() {
 
     @Inject lateinit var preferencesDataStore: PreferencesDataStore
+    @Inject lateinit var exampleProfileSeeder: ExampleProfileSeeder
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -23,6 +25,7 @@ class SlipNetApp : Application() {
         super.onCreate()
         createNotificationChannels()
         appScope.launch { preferencesDataStore.ensureProxyPortInitialized() }
+        appScope.launch { exampleProfileSeeder.seedIfMissing() }
     }
 
     private fun createNotificationChannels() {
