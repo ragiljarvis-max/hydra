@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## v2.6.7 (code 92) — turbotunnel queue layer diport ke Goose, paritas 413/413 operasi
+
+- `goose/dnstt/queue.goose`: port `QueuePacketConn` + `RemoteMap` yang dipakai
+  klien DNSTT.
+  - Queue keluar per-peer (128 paket, ring), drop saat penuh tapi tetap
+    melaporkan panjang (sama seperti Go `WriteTo`).
+  - Queue masuk global 128 paket bertag alamat sumber, drop saat penuh.
+  - Stash 1 slot per-peer (`hydra_tt_stash` 1/0, `hydra_tt_unstash`).
+  - Lookup membuat peer baru, update touch, eviksi peer tertua saat kapasitas
+    (4 peer; klien memakai 1).
+  - API: `hydra_tt_reset`, `hydra_tt_write_to`, `hydra_tt_outgoing_pop`,
+    `hydra_tt_stash`, `hydra_tt_unstash`, `hydra_tt_queue_incoming`,
+    `hydra_tt_read_from`, `hydra_tt_last_addr`, `hydra_tt_status`.
+  - Batas Goose: alamat peer berupa id `i64` (bukan `net.Addr`), paket maks
+    512 byte, tanpa expiry berbasis waktu.
+- `goose/dnstt/parity_queue_ref_test.go` + `scripts/parity_queue.sh`: trace
+  547 operasi terhadap queue Go asli, **413/413 hasil identik** — FIFO per
+  peer, stash, tag alamat, kapasitas 128 keluar/masuk, drop dan pemakaian
+  ulang queue.
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.6 (code 91) — weightedlist + dnsNameCapacity diport ke Goose, paritas 57/57
 
 - `goose/dnstt/select.goose`: port sisa logika murni `dnstt-client/lib`.
