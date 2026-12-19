@@ -270,7 +270,7 @@ fn write_name(w: Writer&, name: const u8[:], out_len: i32&) -> i32 {
 
 // Validates a dotted name against the RFC 1035 limits. Returns ERR_OK or a
 // positive error code.
-export fn hydra_dns_check_name(name: const u8[:]) -> i32 {
+fn check_name_impl(name: const u8[:]) -> i32 {
     var end: i32 = name.len as i32;
     if end > 0 && name[end - 1] == 46 {
         end = end - 1;
@@ -304,6 +304,10 @@ export fn hydra_dns_check_name(name: const u8[:]) -> i32 {
     return ERR_OK;
 }
 
+export fn hydra_dns_check_name(name: const u8[:]) -> i32 {
+    return check_name_impl(name);
+}
+
 // Writes `n` bytes from `src` at `dst[off..]`. Returns ERR_OK or ERR_BUFFER_FULL.
 fn store(dst: u8[>..]&, off: i32, src: const u8[:], n: i32) -> i32 {
     if off + n > dst.len as i32 {
@@ -321,7 +325,7 @@ fn store(dst: u8[>..]&, off: i32, src: const u8[:], n: i32) -> i32 {
 // nothing to compress against). Appends to `out`.
 // Returns the encoded length, or a negative error code.
 fn encode_name_into(name: const u8[:], out: u8[>..]&) -> i32 {
-    let rc = hydra_dns_check_name(name);
+    let rc = check_name_impl(name);
     if rc != ERR_OK {
         return -rc;
     }
@@ -366,7 +370,7 @@ fn encode_name_into(name: const u8[:], out: u8[>..]&) -> i32 {
 // negative error code.
 fn build_query_into(id: u16, name: const u8[:], rrtype: u16,
                     edns_size: u16, out: u8[>..]&) -> i32 {
-    let rc = hydra_dns_check_name(name);
+    let rc = check_name_impl(name);
     if rc != ERR_OK {
         return -rc;
     }

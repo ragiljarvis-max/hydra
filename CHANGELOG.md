@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## v2.6.5 (code 90) — DNSTT client framing diport ke Goose, paritas 33/33
+
+- `goose/dnstt/client.goose`: port `send()`, `dnsResponsePayload()`, dan
+  `nextPacket()` dari `dnstt/dnstt-client/lib/dns.go`.
+  - Query: ClientID (8) + prefix panjang/padding (224+n; poll n=8, data n=0) +
+    panjang+payload → base32 tanpa padding, huruf kecil → label 63 oktaf → +
+    domain → query TXT/IN + OPT EDNS(0) (default 4096). API: `hydra_dnstt_build_query`.
+  - Response: QR=1, RCODE=0, tepat satu answer, nama answer subdomain dari
+    domain (case-insensitive), tipe TXT, decode TXT-DATA. API:
+    `hydra_dnstt_response_payload`.
+  - Stream payload ke paket berpanjang u16 big-endian: `hydra_dnstt_next_packet`
+    + `hydra_dnstt_cursor`; `hydra_dnstt_status` untuk kode hasil.
+  - Padding dan query ID diberikan pemanggil, jadi modul deterministik dan
+    bisa diuji byte-per-byte.
+- `goose/dnstt/parity_client_ref_test.go`: vektor referensi dari Go (13 query,
+  15 response, 5 stream paket). Bukan bagian submodule; script menyalinnya
+  sementara ke `dnstt/dnstt-client/lib/`.
+- `scripts/parity_client.sh`: harness paritas Go vs Goose — **33/33 vektor
+  identik byte-per-byte**. Submodule `dnstt` tidak diubah.
+- `goose/dnstt/hydra_dns.goose`: `hydra_dns_check_name` memakai
+  `check_name_impl` internal supaya `export fn` tetap satu signature saat
+  modul digabung dengan `client.goose`.
+- README: tabel status engine diperbarui; perintah uji paritas ditambahkan.
+
 ## v2.6.4 (code 89) — parity harness dnstt vs Goose port
 
 - Parity harness wire codec dnstt (Go, referensi) vs port Goose: **9/9 vektor

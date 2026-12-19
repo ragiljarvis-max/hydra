@@ -17,8 +17,9 @@ Engine HYDRA ditulis ulang bertahap ke Goose. Yang sudah berjalan:
 
 | Modul | Bahasa | Status |
 | --- | --- | --- |
-| DNS wire codec (`goose/dnstt/hydra_dns.goose`) | Goose | port selesai, uji paritas berjalan |
-| DNSTT client framing | Goose | dikerjakan |
+| DNS wire codec (`goose/dnstt/hydra_dns.goose`) | Goose | port selesai, uji paritas 9/9 |
+| DNSTT client framing (`goose/dnstt/client.goose`) | Goose | port selesai, uji paritas 33/33 |
+| DNSTT KCP / Noise / smux / troloop | Go (upstream) | belum diport |
 | Slipstream / QUIC | Rust (upstream) | belum disentuh |
 | UI, VPN service, profil | Kotlin | tetap Kotlin |
 
@@ -27,6 +28,13 @@ di-build terpisah (Apache-2.0) dan tidak di-vendor di repo ini.
 
 Cara menyiapkan compiler, mengompilasi ke `.so` arm64, dan jebakan toolchain yang sudah
 ditemukan ada di [`docs/GOOSE-SETUP.md`](docs/GOOSE-SETUP.md).
+
+Uji paritas (gagal = port Goose menyimpang dari wire Go):
+
+```bash
+scripts/parity.sh         # DNS wire codec        (9/9)
+scripts/parity_client.sh  # DNSTT client framing  (33/33)
+```
 
 ## Protokol
 
