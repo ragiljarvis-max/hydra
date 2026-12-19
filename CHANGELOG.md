@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v2.6.6 (code 91) — weightedlist + dnsNameCapacity diport ke Goose, paritas 57/57
+
+- `goose/dnstt/select.goose`: port sisa logika murni `dnstt-client/lib`.
+  - `parseWeightedList()`: tokenizer dengan escape backslash, bobot opsional
+    `N*label`, default bobot 1, error untuk input rusak (sama seperti Go).
+    API: `hydra_dnstt_wl_parse`, `hydra_dnstt_wl_count`,
+    `hydra_dnstt_wl_weight`, `hydra_dnstt_wl_label`.
+  - `sampleWeighted()`: RNG byte disuplai pemanggil (stream 8-byte big-endian
+    seperti `cryptoSource.Int63`), termasuk rejection sampling `Int63n`
+    (ambang `2^63-1 - 2^63 % sum`). API: `hydra_dnstt_weighted_sample`.
+  - `dnsNameCapacity()`: kapasitas payload setelah domain + base32 + batas
+    label. API: `hydra_dnstt_name_capacity`.
+- `goose/dnstt/parity_select_ref_test.go` + `scripts/parity_select.sh`:
+  **57/57 vektor identik** (27 parse, 10 kapasitas, 20 sampling) — termasuk
+  kasus error, u32 max, total bobot nol, dan rejection dua-draw.
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.5 (code 90) — DNSTT client framing diport ke Goose, paritas 33/33
 
 - `goose/dnstt/client.goose`: port `send()`, `dnsResponsePayload()`, dan
