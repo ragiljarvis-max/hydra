@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v2.6.8 (code 93) — ChaCha20-Poly1305 AEAD diport ke Goose, paritas 47/47
+
+- `goose/crypto/aead.goose`: primitif AEAD untuk lapisan Noise DNSTT
+  (`Noise_NK_25519_ChaChaPoly_BLAKE2s`).
+  - ChaCha20 block (RFC 8439): key 32 + nonce 12 + counter 32-bit.
+    API: `hydra_chacha20_block`.
+  - Poly1305 (limb 26-bit gaya donna-32), termasuk blok parsial ber-pad dan
+    reduksi `h + 5 - 2^130`. API: `hydra_poly1305`.
+  - ChaCha20-Poly1305 AEAD: seal → ciphertext||tag, open verifikasi tag
+    sebelum dekripsi, konstruksi MAC AAD||pad16||CT||pad16||len64||len64.
+    API: `hydra_aead_seal`, `hydra_aead_open`, `hydra_aead_status`.
+- `goose/crypto/parity_aead_ref_test.go` + `scripts/parity_aead.sh`:
+  **47/47 vektor identik** — vektor RFC 8439 (block 2.3.2, Poly 2.5.2, AEAD
+  2.8.2), ukuran lintas batas blok 0..1024, AAD kosong, plaintext kosong,
+  serta penolakan CT/tag/nonce/AAD/key diubah dan input terpotong.
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.7 (code 92) — turbotunnel queue layer diport ke Goose, paritas 413/413 operasi
 
 - `goose/dnstt/queue.goose`: port `QueuePacketConn` + `RemoteMap` yang dipakai
