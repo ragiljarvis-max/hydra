@@ -22,6 +22,7 @@ Engine HYDRA ditulis ulang bertahap ke Goose. Yang sudah berjalan:
 | DNSTT client util: weightedlist + `dnsNameCapacity` (`goose/dnstt/select.goose`) | Goose | port selesai, uji paritas 57/57 |
 | Turbotunnel queue (`goose/dnstt/queue.goose`) | Goose | port selesai, uji paritas 413/413 operasi |
 | Crypto: ChaCha20-Poly1305 + Poly1305 (`goose/crypto/aead.goose`) | Goose | port selesai, uji paritas 47/47 |
+| Crypto: BLAKE2s + HMAC + Noise HKDF (`goose/crypto/blake2s.goose`) | Goose | port selesai, uji paritas 32/32 |
 | DNSTT KCP / Noise / smux / poll loop | Go (upstream) | belum diport |
 | Slipstream / QUIC | Rust (upstream) | belum disentuh |
 | UI, VPN service, profil | Kotlin | tetap Kotlin |
@@ -40,6 +41,7 @@ scripts/parity_client.sh  # DNSTT client framing  (33/33)
 scripts/parity_select.sh  # weightedlist + MTU    (57/57)
 scripts/parity_queue.sh   # turbotunnel queue     (413/413 hasil operasi)
 scripts/parity_aead.sh    # ChaCha20-Poly1305     (47/47)
+scripts/parity_blake2s.sh # BLAKE2s + HMAC + HKDF (32/32)
 ```
 
 ## Protokol

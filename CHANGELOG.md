@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## v2.6.9 (code 94) — BLAKE2s + HMAC + Noise HKDF diport ke Goose, paritas 32/32
+
+- `goose/crypto/blake2s.goose`: penutup setengah hash dari cipher suite Noise.
+  - BLAKE2s-256 (RFC 7693): 10 ronde SIGMA, counter 64-bit, block 64 byte
+    dengan padding nol, digest 32 byte little-endian. API: `hydra_blake2s`.
+  - HMAC-BLAKE2s (block 64, kunci >64 di-hash dulu). API:
+    `hydra_hmac_blake2s`.
+  - Noise HKDF 1–3 output (`temp_key`, `HMAC(temp, 0x01)`, `...||0x02`, `...||0x03`).
+    API: `hydra_noise_hkdf`, status `hydra_blake2s_status`.
+- `goose/crypto/parity_blake2s_ref_test.go` + `scripts/parity_blake2s.sh`:
+  **32/32 vektor identik** — "abc" RFC 7693, ukuran 0..1000 lintas batas
+  blok 64, HMAC kunci kosong/1/63/64/65/100, HKDF 1/2/3 output + input
+  kosong + jumlah output invalid.
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.8 (code 93) — ChaCha20-Poly1305 AEAD diport ke Goose, paritas 47/47
 
 - `goose/crypto/aead.goose`: primitif AEAD untuk lapisan Noise DNSTT
