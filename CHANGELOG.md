@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v2.6.12 (code 97) — smux frame codec diport ke Goose, paritas 28/28
+
+- `goose/smux/frame.goose`: codec frame `github.com/xtaci/smux` v1.5.50.
+  - Header 8 byte: `ver:u8 | cmd:u8 | length:u16 LE | streamID:u32 LE`,
+    lalu payload.
+  - Encode (`hydra_smux_frame_encode`) + parse (`hydra_smux_frame_parse`)
+    dengan accessor ver/cmd/sid/len/payload; parse mengembalikan total byte
+    atau -1 bila terpotong.
+  - Payload `cmdUPD`: `consumed:u32 LE | window:u32 LE` — encode
+    (`hydra_smux_upd_encode`) dan parse (`hydra_smux_upd_parse`).
+- `goose/smux/parity_smux_ref_test.go` + `scripts/parity_smux.sh`:
+  **28/28 vektor identik** — 3 frame hasil tangkapan langsung dari sesi
+  `smux.Client` hidup (SYN/PSH/FIN stream pertama), edge encode (ver 1/2,
+  sid 0..0xffffffff, payload 0..3000 byte, cmdUPD), decode valid/terpotong,
+  encode/decode cmdUPD.
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.11 (code 96) — Noise NK handshake + transport diport ke Goose, paritas 20/20
 
 - `goose/noise/noise.goose`: port `NewClient()` dnstt di atas primitif Goose

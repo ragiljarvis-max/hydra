@@ -25,7 +25,8 @@ Engine HYDRA ditulis ulang bertahap ke Goose. Yang sudah berjalan:
 | Crypto: BLAKE2s + HMAC + Noise HKDF (`goose/crypto/blake2s.goose`) | Goose | port selesai, uji paritas 32/32 |
 | Crypto: X25519 (`goose/crypto/x25519.goose`) | Goose | port selesai, uji paritas 26/26 |
 | Noise NK handshake + transport (`goose/noise/noise.goose`) | Goose | port selesai, uji paritas 20/20 |
-| DNSTT KCP / smux / poll loop | Go (upstream) | belum diport |
+| smux frame codec (`goose/smux/frame.goose`) | Goose | port selesai, uji paritas 28/28 |
+| DNSTT KCP / smux session+stream / poll loop | Go (upstream) | belum diport |
 | Slipstream / QUIC | Rust (upstream) | belum disentuh |
 | UI, VPN service, profil | Kotlin | tetap Kotlin |
 
@@ -46,6 +47,7 @@ scripts/parity_aead.sh    # ChaCha20-Poly1305     (47/47)
 scripts/parity_blake2s.sh # BLAKE2s + HMAC + HKDF (32/32)
 scripts/parity_x25519.sh  # X25519                (26/26)
 scripts/parity_noise.sh   # Noise NK + transport  (20/20)
+scripts/parity_smux.sh    # smux frame codec      (28/28)
 ```
 
 ## Protokol
