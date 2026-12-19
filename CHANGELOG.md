@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## v2.6.10 (code 95) — X25519 diport ke Goose, paritas 26/26
+
+- `goose/crypto/x25519.goose`: DH Curve25519 untuk Noise DNSTT.
+  - Field arithmetic 16 limb 16-bit (konstruksi TweetNaCl, limb `i64`
+    bertanda), carry, swap konstan-waktu (`sel25519`), inversi via 254
+    square/multiply, Montgomery ladder 255 bit, clamping scalar RFC 7748.
+  - Hasil semua-nol (low-order point) ditolak seperti
+    `curve25519.X25519` Go. API: `hydra_x25519`, `hydra_x25519_base`,
+    `hydra_x25519_status`.
+- `goose/crypto/parity_x25519_ref_test.go` + `scripts/parity_x25519.sh`:
+  **26/26 vektor identik** — RFC 7748 §5.2 (2 vektor + iterasi pertama),
+  §6.1 Alice/Bob pub + shared, 12 pasangan acak deterministik, scalar
+  nol/ff/01, dan 4 low-order point yang harus ditolak.
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.9 (code 94) — BLAKE2s + HMAC + Noise HKDF diport ke Goose, paritas 32/32
 
 - `goose/crypto/blake2s.goose`: penutup setengah hash dari cipher suite Noise.
