@@ -13,8 +13,8 @@ plugins {
 }
 
 val minSdkVersion = 24
-val appVersionName = "2.6.10"
-val appVersionCode = 95
+val appVersionName = "2.6.11"
+val appVersionCode = 96
 // Signing configuration
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()

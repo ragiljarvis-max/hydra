@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## v2.6.11 (code 96) — Noise NK handshake + transport diport ke Goose, paritas 20/20
+
+- `goose/noise/noise.goose`: port `NewClient()` dnstt di atas primitif Goose
+  (X25519 + ChaCha20-Poly1305 + BLAKE2s/HKDF), `Noise_NK_25519_ChaChaPoly_BLAKE2s`,
+  prologue `dnstt 2020-04-13`.
+  - Pesan 1 (48 byte): `e || tag` — ephemeral, `es` MixKey, payload kosong
+    terenkripsi; hash nama protokol (33 byte > 32 → di-hash) + prologue +
+    pubkey server di-mix tiga kali.
+  - Pesan 2: `e || tag` — `ee` MixKey, dekripsi payload wajib kosong (aturan
+    dnstt), lalu `Split()` → k1 (kirim) / k2 (terima).
+  - Transport: AEAD record dengan nonce Noise (`00000000 || LE64(n)`), nonce
+    naik per pesan; API: `hydra_noise_hs1`, `hydra_noise_hs2`,
+    `hydra_noise_encrypt`, `hydra_noise_decrypt`, `hydra_noise_send_key`,
+    `hydra_noise_recv_key`, `hydra_noise_status`, `hydra_noise_stage`.
+- `goose/noise/parity_noise_ref_test.go` + `scripts/parity_noise.sh`:
+  **20/20 vektor identik** terhadap flynn/noise — 3 skenario handshake penuh
+  (termasuk ephemeral nol), pesan dua arah termasuk payload kosong dan 1000
+  byte, plus 5 vektor gagal (tag diubah, msg2 terpotong, payload server
+  non-empty, pubkey salah, low-order pubkey).
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.10 (code 95) — X25519 diport ke Goose, paritas 26/26
 
 - `goose/crypto/x25519.goose`: DH Curve25519 untuk Noise DNSTT.
