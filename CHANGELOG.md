@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## v2.6.13 (code 98) — parser pesan DNS diport ke Goose, paritas 38/38
+
+- `goose/dnstt/message.goose`: port sisi baca `dnstt/dns/dns.go`
+  (`MessageFromWireFormat`/`readMessage`).
+  - Validasi penuh lebih dulu (`md_walk`): semua nama (batas 255 oktaf,
+    pointer maksimal 10), batas field, panjang RDATA, dan penolakan trailing
+    bytes — lalu iterasi per record tanpa heap.
+  - API: `hydra_dns_msg_open`, `hydra_dns_msg_next_question`,
+    `hydra_dns_msg_next_rr(section)` (1=answer, 2=authority, 3=additional),
+    accessor id/flags/count/name/type/class/ttl/rdata/status.
+- `goose/dnstt/parity_message_ref_test.go` + `scripts/parity_message.sh`:
+  **38/38 baris identik** untuk 19 pesan — query, response campuran
+  (TXT/A/CNAME/NS/OPT dengan kompresi), dua question, additional-only, TXT
+  300 byte, label 63 + case, header kosong, pointer ke suffix, class/TTL
+  ekstrem, TXT kosong, dan 10 input rusak (header pendek, pointer loop/range,
+  label reserved, RDATA melebihi pesan, nama >255, trailing byte).
+- README: tabel + perintah uji paritas diperbarui.
+
 ## v2.6.12 (code 97) — smux frame codec diport ke Goose, paritas 28/28
 
 - `goose/smux/frame.goose`: codec frame `github.com/xtaci/smux` v1.5.50.
