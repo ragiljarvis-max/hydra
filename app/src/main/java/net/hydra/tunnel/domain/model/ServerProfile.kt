@@ -198,7 +198,11 @@ data class ServerProfile(
     val trojanTransport: String = "tcp",
     val trojanWsPath: String = "/",
     val trojanSni: String = "",
-    val trojanAllowInsecure: Boolean = true
+    val trojanAllowInsecure: Boolean = true,
+    // Shadowsocks (TCP, AEAD). Server = domain, port = ssPort.
+    val ssPort: Int = 8388,
+    val ssMethod: String = "aes-256-gcm",
+    val ssPassword: String = ""
 ) {
     val isExpired: Boolean get() = expirationDate > 0 && System.currentTimeMillis() > expirationDate
 }
@@ -230,7 +234,8 @@ enum class TunnelType(val value: String, val displayName: String) {
     SOCKS5("socks5", "SOCKS5 Proxy"),
     VLESS("vless", "VLESS"),
     VMESS("vmess", "VMess"),
-    TROJAN("trojan", "Trojan");
+    TROJAN("trojan", "Trojan"),
+    SHADOWSOCKS("shadowsocks", "Shadowsocks");
 
     companion object {
         fun fromValue(value: String): TunnelType {

@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ProfileEntity::class, ChainEntity::class, FolderEntity::class],
-    version = 47,
+    version = 48,
     exportSchema = true
 )
 abstract class SlipNetDatabase : RoomDatabase() {
@@ -649,6 +649,15 @@ abstract class SlipNetDatabase : RoomDatabase() {
         val MIGRATION_45_46 = object : Migration(45, 46) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE server_profiles ADD COLUMN is_example INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v2.7.2: Shadowsocks columns (port, cipher method, password). */
+        val MIGRATION_47_48 = object : Migration(47, 48) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN ss_port INTEGER NOT NULL DEFAULT 8388")
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN ss_method TEXT NOT NULL DEFAULT 'aes-256-gcm'")
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN ss_password TEXT NOT NULL DEFAULT ''")
             }
         }
 

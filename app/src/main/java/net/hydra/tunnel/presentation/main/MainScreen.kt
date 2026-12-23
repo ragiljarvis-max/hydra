@@ -425,23 +425,16 @@ fun MainScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "HYDRA",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (BuildConfig.FLAVOR == "lite") {
+                    if (BuildConfig.FLAVOR == "lite") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "Lite",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                        if (BuildConfig.FLAVOR == "lite") {
                             IconButton(onClick = { showLiteInfoDialog = true }) {
                                 Icon(
                                     Icons.Default.Info,
@@ -789,7 +782,8 @@ fun MainScreen(
                                 onImportTree = { showImportDialog = true },
                                 onAddSubscription = { name, url -> viewModel.addSubscription(name, url) },
                                 onUpdateSubscription = { folder -> viewModel.updateSubscription(folder) },
-                                onRotateSubscription = { folder -> viewModel.rotateSubscription(folder) }
+                                onRotateSubscription = { folder -> viewModel.rotateSubscription(folder) },
+                                onRotateSubscriptionFrom = { folder, url -> viewModel.rotateSubscriptionFrom(folder, url) }
                             )
                         }
                     }

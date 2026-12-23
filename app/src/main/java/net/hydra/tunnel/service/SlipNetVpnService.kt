@@ -37,6 +37,7 @@ import net.hydra.tunnel.tunnel.Socks5ProxyBridge
 import net.hydra.tunnel.tunnel.VlessBridge
 import net.hydra.tunnel.tunnel.VmessBridge
 import net.hydra.tunnel.tunnel.TrojanBridge
+import net.hydra.tunnel.tunnel.ShadowsocksBridge
 import net.hydra.tunnel.tunnel.SshTunnelBridge
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -556,6 +557,7 @@ class SlipNetVpnService : VpnService() {
                     TunnelType.VLESS -> connectVless(profile, dnsServer)
                     TunnelType.VMESS -> connectVmess(profile, dnsServer)
                     TunnelType.TROJAN -> connectTrojan(profile, dnsServer)
+                    TunnelType.SHADOWSOCKS -> connectShadowsocks(profile, dnsServer)
                 }
 
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1117,6 +1119,7 @@ class SlipNetVpnService : VpnService() {
             TunnelType.VLESS -> VlessBridge.stop()
             TunnelType.VMESS -> VmessBridge.stop()
             TunnelType.TROJAN -> TrojanBridge.stop()
+            TunnelType.SHADOWSOCKS -> ShadowsocksBridge.stop()
             else -> {}
         }
     }
@@ -2084,6 +2087,30 @@ class SlipNetVpnService : VpnService() {
         )
     }
 
+    private suspend fun connectShadowsocks(profile: net.hydra.tunnel.domain.model.ServerProfile, dnsServer: String) {
+        connectProxiedTunnel(
+            profile = profile,
+            dnsServer = dnsServer,
+            tunnelType = net.hydra.tunnel.domain.model.TunnelType.SHADOWSOCKS,
+            label = "Shadowsocks",
+            startBridge = { port, host ->
+                ShadowsocksBridge.start(
+                    listenPort = port,
+                    listenHost = host,
+                    serverHost = profile.domain,
+                    serverPort = if (profile.ssPort > 0) profile.ssPort else 8388,
+                    method = profile.ssMethod,
+                    password = profile.ssPassword
+                )
+            },
+            probe = { ShadowsocksBridge.probe() },
+            stopBridge = { ShadowsocksBridge.stop() },
+            isRunning = { ShadowsocksBridge.isRunning() },
+            setDebug = { ShadowsocksBridge.debugLogging = it },
+            hint = "Verify server host, port, cipher and password."
+        )
+    }
+
     /**
      * Shared connect path for the SOCKS5-fronted proxy tunnels (VMess, Trojan,
      * and structurally VLESS): start the bridge, wait for its listener, probe,
@@ -2189,6 +2216,7 @@ class SlipNetVpnService : VpnService() {
             TunnelType.VLESS -> VlessBridge.isRunning()
             TunnelType.VMESS -> VmessBridge.isRunning()
             TunnelType.TROJAN -> TrojanBridge.isRunning()
+            TunnelType.SHADOWSOCKS -> ShadowsocksBridge.isRunning()
         }
         Log.e(TAG, "Proxy failed to become ready on port $port, nativeRunning=$nativeRunning")
 
@@ -2366,6 +2394,7 @@ class SlipNetVpnService : VpnService() {
                     TunnelType.VLESS -> VlessBridge.isRunning()
                     TunnelType.VMESS -> VmessBridge.isRunning()
                     TunnelType.TROJAN -> TrojanBridge.isRunning()
+                    TunnelType.SHADOWSOCKS -> ShadowsocksBridge.isRunning()
                         }
 
                 if (!nativeRunning) {
@@ -3210,6 +3239,10 @@ class SlipNetVpnService : VpnService() {
                 Log.d(TAG, "Stopping Trojan bridge")
                 TrojanBridge.stop()
             }
+            TunnelType.SHADOWSOCKS -> {
+                Log.d(TAG, "Stopping Shadowsocks bridge")
+                ShadowsocksBridge.stop()
+            }
         }
     }
 
@@ -3228,6 +3261,7 @@ class SlipNetVpnService : VpnService() {
             TunnelType.VLESS -> { /* VLESS: no VpnService reference to clear */ }
             TunnelType.VMESS -> { /* VMess: no VpnService reference to clear */ }
             TunnelType.TROJAN -> { /* Trojan: no VpnService reference to clear */ }
+            TunnelType.SHADOWSOCKS -> { /* Shadowsocks: no VpnService reference to clear */ }
         }
     }
 
@@ -3252,6 +3286,7 @@ class SlipNetVpnService : VpnService() {
             TunnelType.VLESS -> VlessBridge.isRunning() && VlessBridge.isClientHealthy()
             TunnelType.VMESS -> VmessBridge.isRunning() && VmessBridge.isClientHealthy()
             TunnelType.TROJAN -> TrojanBridge.isRunning() && TrojanBridge.isClientHealthy()
+            TunnelType.SHADOWSOCKS -> ShadowsocksBridge.isRunning() && ShadowsocksBridge.isClientHealthy()
         }
     }
 

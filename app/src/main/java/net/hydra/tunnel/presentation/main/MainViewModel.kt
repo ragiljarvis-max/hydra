@@ -140,7 +140,6 @@ class MainViewModel @Inject constructor(
         observeProxyOnlyMode()
         observeDebugLogging()
         checkFirstLaunch()
-        checkForUpdate()
     }
 
     // ── Connection ──────────────────────────────────────────────────────
@@ -291,27 +290,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    // ── Update Checker ──────────────────────────────────────────────────
-
-    private fun checkForUpdate() {
-        viewModelScope.launch {
-            // Throttle: skip if checked recently
-            val lastCheck = preferencesDataStore.lastUpdateCheckTime.first()
-            val now = System.currentTimeMillis()
-            if (now - lastCheck < net.hydra.tunnel.util.UpdateChecker.CHECK_INTERVAL_MS) return@launch
-            preferencesDataStore.setLastUpdateCheckTime(now)
-
-            val skipped = preferencesDataStore.skippedUpdateVersion.first()
-            val current = net.hydra.tunnel.BuildConfig.VERSION_NAME
-
-            val update = net.hydra.tunnel.util.UpdateChecker.check(current) ?: return@launch
-
-            // Don't show if user already skipped this version
-            if (update.versionName == skipped) return@launch
-
-            _uiState.value = _uiState.value.copy(availableUpdate = update)
-        }
-    }
+    // ── Update Checker (removed: no check-for-update in HYDRA) ─────────
 
     fun dismissUpdate() {
         _uiState.value = _uiState.value.copy(availableUpdate = null)
@@ -655,7 +634,8 @@ class MainViewModel @Inject constructor(
     private val SUB_KEYS = listOf(
         SubscriptionManager.KEY_VLESS,
         SubscriptionManager.KEY_VMESS,
-        SubscriptionManager.KEY_TROJAN
+        SubscriptionManager.KEY_TROJAN,
+        SubscriptionManager.KEY_SHADOWSOCKS
     )
 
     fun addSubscription(name: String, url: String) {
@@ -703,6 +683,27 @@ class MainViewModel @Inject constructor(
         }
     }
 
+
+    /** Rotate using a specifically chosen subscription source (built-in list or custom URL). */
+    fun rotateSubscriptionFrom(folder: Folder, url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) { rotateSubscription(folder); return }
+        if (trimmed == folder.subscriptionUrl) { rotateSubscription(folder); return }
+        viewModelScope.launch {
+            // Remember the chosen source on the folder, drop the old pool so the
+            // first pick comes from the new feed.
+            folderDao.updateFolder(
+                FolderEntity(
+                    id = folder.id, name = folder.name, parentId = folder.parentId,
+                    sortOrder = folder.sortOrder, subscriptionUrl = trimmed,
+                    createdAt = folder.createdAt, updatedAt = System.currentTimeMillis()
+                )
+            )
+            SubscriptionManager.clearPool(appContext, folder.id)
+            refreshSubscription(folder.id, trimmed, rotate = false)
+        }
+    }
+
     private suspend fun refreshSubscription(folderId: Long, url: String, rotate: Boolean) {
         withContext(Dispatchers.IO) {
             val raw = SubscriptionManager.fetch(url)
@@ -718,7 +719,8 @@ class MainViewModel @Inject constructor(
             val prev = SubscriptionManager.loadPool(appContext, folderId)
             var pool = SubscriptionManager.buildPool(url, lines).let { fresh ->
                 if (prev != null) fresh.copy(
-                    idxVless = prev.idxVless, idxVmess = prev.idxVmess, idxTrojan = prev.idxTrojan
+                    idxVless = prev.idxVless, idxVmess = prev.idxVmess,
+                    idxTrojan = prev.idxTrojan, idxShadowsocks = prev.idxShadowsocks
                 ) else fresh
             }
             SubscriptionManager.savePool(appContext, folderId, pool)

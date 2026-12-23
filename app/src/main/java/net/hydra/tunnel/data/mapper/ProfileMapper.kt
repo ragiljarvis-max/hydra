@@ -134,7 +134,10 @@ class ProfileMapper @Inject constructor(
             trojanTransport = entity.trojanTransport,
             trojanWsPath = entity.trojanWsPath,
             trojanSni = entity.trojanSni,
-            trojanAllowInsecure = entity.trojanAllowInsecure
+            trojanAllowInsecure = entity.trojanAllowInsecure,
+            ssPort = entity.ssPort,
+            ssMethod = entity.ssMethod,
+            ssPassword = entity.ssPassword
         )
     }
 
@@ -246,7 +249,10 @@ class ProfileMapper @Inject constructor(
             trojanWsPath = profile.trojanWsPath,
             trojanSni = profile.trojanSni,
             trojanAllowInsecure = profile.trojanAllowInsecure,
-            folderId = profile.folderId
+            folderId = profile.folderId,
+            ssPort = profile.ssPort,
+            ssMethod = profile.ssMethod,
+            ssPassword = profile.ssPassword
         )
     }
 

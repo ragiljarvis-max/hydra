@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## v2.7.1 (code 104) — mirror subs Yuki, dropdown rotate, Shadowsocks, toolbar icon, buang check-update & donasi
+
+- **Subscription Yuki**: seluruh daftar feed bawaan `yuki`
+  (`BuiltinSubscriptions.kt`, 40 sumber) disalin ke
+  `SubscriptionManager.BUILTINS`. Dialog **Subscription** dan
+  **Rotate from subscription…** sekarang punya dropdown/picker sumber feed
+  (built-in atau URL custom), jadi rotate bisa memilih subs mana.
+  Tetap 1 akun per protokol, protokol dicampur dalam satu folder (VLESS, VMess,
+  Trojan, Shadowsocks).
+- **Protokol Shadowsocks** ditambahkan: `TunnelType.SHADOWSOCKS`,
+  field profil `ssPort`/`ssMethod`/`ssPassword` (DB v48, `MIGRATION_47_48`),
+  parser `ss://` SIP002 + legacy di `ConfigImporter`, export `ss://` di
+  `ConfigExporter`, dan `ShadowsocksBridge` (SOCKS5 lokal -> AEAD
+  aes-128/256-gcm, chacha20-ietf-poly1305, none; TCP). `ss://` juga masuk
+  pool subscription dan ikut rotate.
+- **Toolbar Profiles** kini icon-only: New folder, Tree (popup: Export all
+  tree / Export this folder / Import tree), Expand-collapse satu tombol
+  (popup: Expand all / Collapse all), Subscription.
+- Judul "HYDRA" di TopAppBar dihapus.
+- "Check for updates" dihapus (UI + auto-check).
+- Card/dialog dukungan donasi (USDT & Monero) dihapus dari Settings dan About.
+
 ## v2.7.0 (code 103) — tree view, folder bersarang, contoh terpisah, subscription
 
 - **Tree view menggantikan daftar kartu.** `presentation/main/ProfileTree.kt`:

@@ -51,7 +51,17 @@ class ConfigExporter @Inject constructor() {
 
     fun exportSingleProfile(profile: ServerProfile, hideResolvers: Boolean = false): String {
         if (profile.isLocked) throw IllegalStateException("Cannot export a locked profile")
+        if (profile.tunnelType == TunnelType.SHADOWSOCKS) return buildSsUri(profile)
         return encodeProfile(profile, hideResolvers)
+    }
+
+    /** SIP002 share URI so a Shadowsocks profile round-trips through the importer. */
+    private fun buildSsUri(profile: ServerProfile): String {
+        val cred = "${profile.ssMethod}:${profile.ssPassword}"
+        val encodedCred = Base64.encodeToString(cred.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val host = if (profile.domain.contains(':')) "[${profile.domain}]" else profile.domain
+        val tag = java.net.URLEncoder.encode(profile.name, "UTF-8")
+        return "ss://$encodedCred@$host:${profile.ssPort}#$tag"
     }
 
     fun exportSingleProfileLocked(
@@ -158,6 +168,7 @@ class ConfigExporter @Inject constructor() {
             TunnelType.SSH -> MODE_SSH
             TunnelType.DOH -> MODE_DOH
             TunnelType.SOCKS5 -> MODE_SOCKS5
+            TunnelType.SHADOWSOCKS -> "shadowsocks"
             TunnelType.VLESS -> MODE_VLESS
             TunnelType.VMESS -> MODE_VMESS
             TunnelType.TROJAN -> MODE_TROJAN
@@ -299,6 +310,7 @@ class ConfigExporter @Inject constructor() {
     }
 
     private fun encodeProfile(profile: ServerProfile, hideResolvers: Boolean = false): String {
+        if (profile.tunnelType == TunnelType.SHADOWSOCKS) return buildSsUri(profile)
         val data = buildProfileData(profile, hideResolvers)
         val encoded = Base64.encodeToString(data.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         return "$SCHEME$encoded"

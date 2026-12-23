@@ -69,7 +69,8 @@ object DatabaseModule {
                 SlipNetDatabase.MIGRATION_43_44,
                 SlipNetDatabase.MIGRATION_44_45,
                 SlipNetDatabase.MIGRATION_45_46,
-                SlipNetDatabase.MIGRATION_46_47
+                SlipNetDatabase.MIGRATION_46_47,
+                SlipNetDatabase.MIGRATION_47_48
             )
             .fallbackToDestructiveMigrationFrom(1, 2, 3, 4)
             .fallbackToDestructiveMigrationOnDowngrade()

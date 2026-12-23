@@ -19,7 +19,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -64,6 +68,7 @@ private sealed class TreeRow {
 
 private sealed class FolderDialog {
     data class NewFolder(val parentId: Long) : FolderDialog()
+    data class PickSubscriptionSource(val folder: Folder) : FolderDialog()
     data object Subscription : FolderDialog()
     data class Rename(val folder: Folder) : FolderDialog()
     data class Delete(val folder: Folder) : FolderDialog()
@@ -103,6 +108,7 @@ fun ProfileTree(
     onAddSubscription: (name: String, url: String) -> Unit,
     onUpdateSubscription: (Folder) -> Unit,
     onRotateSubscription: (Folder) -> Unit,
+    onRotateSubscriptionFrom: (Folder, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val userProfiles = remember(profiles) { profiles.filter { !it.isExample } }
@@ -112,6 +118,8 @@ fun ProfileTree(
     var focusId by remember { mutableStateOf<Long?>(null) }
     var examplesExpanded by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<FolderDialog?>(null) }
+    var treeMenu by remember { mutableStateOf(false) }
+    var expandMenu by remember { mutableStateOf(false) }
 
     // If the focused folder disappeared (deleted), leave focus.
     if (focusId != null && folders.none { it.id == focusId }) {
@@ -123,40 +131,63 @@ fun ProfileTree(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // ── Toolbar: collapse/expand all, export/import, focus breadcrumb ──
+        // ── Toolbar: icon-only buttons ──────────────────────────────────
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                TextButton(onClick = {
-                    expanded = folders.map { it.id }.toSet()
-                    examplesExpanded = true
-                }) { Text("Expand all", style = MaterialTheme.typography.labelMedium) }
-                TextButton(onClick = {
-                    expanded = emptySet()
-                    examplesExpanded = false
-                }) { Text("Collapse all", style = MaterialTheme.typography.labelMedium) }
+                IconButton(onClick = { dialog = FolderDialog.NewFolder(focusId ?: 0L) }) {
+                    Icon(Icons.Default.CreateNewFolder, contentDescription = "New folder")
+                }
+                Box {
+                    IconButton(onClick = { treeMenu = true }) {
+                        Icon(Icons.Default.AccountTree, contentDescription = "Tree export / import")
+                    }
+                    DropdownMenu(expanded = treeMenu, onDismissRequest = { treeMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Export all tree") },
+                            onClick = { treeMenu = false; onExportTree(null) }
+                        )
+                        if (focusId != null) {
+                            DropdownMenuItem(
+                                text = { Text("Export this folder") },
+                                onClick = { treeMenu = false; onExportTree(focusId) }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Import tree") },
+                            onClick = { treeMenu = false; onImportTree() }
+                        )
+                    }
+                }
+                Box {
+                    IconButton(onClick = { expandMenu = true }) {
+                        Icon(Icons.Default.UnfoldMore, contentDescription = "Expand / collapse")
+                    }
+                    DropdownMenu(expanded = expandMenu, onDismissRequest = { expandMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Expand all") },
+                            onClick = {
+                                expandMenu = false
+                                expanded = folders.map { it.id }.toSet()
+                                examplesExpanded = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Collapse all") },
+                            onClick = {
+                                expandMenu = false
+                                expanded = emptySet()
+                                examplesExpanded = false
+                            }
+                        )
+                    }
+                }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { dialog = FolderDialog.NewFolder(focusId ?: 0L) }) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Folder", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { onExportTree(focusId) }) {
-                    Text(if (focusId == null) "Export all tree" else "Export this folder",
-                        style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(onClick = { onImportTree() }) {
-                    Text("Import tree", style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(onClick = { dialog = FolderDialog.Subscription }) {
-                    Text("Subscription", style = MaterialTheme.typography.labelMedium)
+                IconButton(onClick = { dialog = FolderDialog.Subscription }) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = "Subscription")
                 }
             }
             if (focusId != null) {
@@ -214,7 +245,8 @@ fun ProfileTree(
                         onExport = { onExportTree(row.folder.id) },
                         onDelete = { dialog = FolderDialog.Delete(row.folder) },
                         onUpdateSubscription = onUpdateSubscription,
-                        onRotateSubscription = onRotateSubscription
+                        onRotateSubscription = onRotateSubscription,
+                        onPickRotateSource = { f -> dialog = FolderDialog.PickSubscriptionSource(f) }
                     )
                     is TreeRow.ProfileRow -> Box(modifier = Modifier.padding(start = (row.depth * 14).dp)) {
                         ProfileRowItem(
@@ -260,6 +292,15 @@ fun ProfileTree(
             onDismiss = { dialog = null },
             onConfirm = { name, url ->
                 onAddSubscription(name, url)
+                dialog = null
+            }
+        )
+        is FolderDialog.PickSubscriptionSource -> SourcePickerDialog(
+            title = "Rotate from subscription",
+            initialUrl = d.folder.subscriptionUrl,
+            onDismiss = { dialog = null },
+            onConfirm = { url ->
+                onRotateSubscriptionFrom(d.folder, url)
                 dialog = null
             }
         )
@@ -343,7 +384,8 @@ private fun FolderRowItem(
     onExport: () -> Unit,
     onDelete: () -> Unit,
     onUpdateSubscription: (Folder) -> Unit,
-    onRotateSubscription: (Folder) -> Unit
+    onRotateSubscription: (Folder) -> Unit,
+    onPickRotateSource: (Folder) -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -415,8 +457,12 @@ private fun FolderRowItem(
                             onClick = { menu = false; onUpdateSubscription(row.folder) }
                         )
                         DropdownMenuItem(
-                            text = { Text("Rotate account") },
+                            text = { Text("Rotate account (next node)") },
                             onClick = { menu = false; onRotateSubscription(row.folder) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rotate from subscription…") },
+                            onClick = { menu = false; onPickRotateSource(row.folder) }
                         )
                     }
                     DropdownMenuItem(text = { Text("Export this folder") }, onClick = { menu = false; onExport() })
@@ -567,8 +613,7 @@ private fun SubscriptionDialogContent(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "One active account per protocol (VLESS / VMess / Trojan) is refreshed from the feed. " +
-                        "Default feed: Au1rxx/free-vpn-subscriptions (hourly).",
+                    "One active account per protocol (VLESS / VMess / Trojan) is refreshed from the feed. Pick a built-in source or paste your own URL.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -579,6 +624,7 @@ private fun SubscriptionDialogContent(
                     label = { Text("Folder name") },
                     modifier = Modifier.fillMaxWidth()
                 )
+                BuiltinSourceList(selected = url, onSelect = { url = it })
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
@@ -589,13 +635,96 @@ private fun SubscriptionDialogContent(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = { onConfirm(name, url) },
-                enabled = url.isNotBlank()
-            ) { Text("Add & fetch") }
+            TextButton(onClick = { onConfirm(name, url) }, enabled = url.isNotBlank()) { Text("Add & fetch") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+@Composable
+private fun SourcePickerDialog(
+    title: String,
+    initialUrl: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var url by remember { mutableStateOf(initialUrl) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Choose which subscription to rotate accounts from. One account per protocol is kept (protocols are mixed).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                BuiltinSourceList(selected = url, onSelect = { url = it })
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    singleLine = true,
+                    label = { Text("Subscription URL") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(url) }, enabled = url.isNotBlank()) { Text("Rotate") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun BuiltinSourceList(selected: String, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val currentName = remember(selected) {
+        net.hydra.tunnel.data.export.SubscriptionManager.BUILTINS
+            .firstOrNull { it.url == selected }?.name ?: "Custom URL"
+    }
+    TextButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+        Text(currentName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (expanded) {
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            title = { Text("Subscription source") },
+            text = {
+                LazyColumn(modifier = Modifier.height(320.dp)) {
+                    items(
+                        items = net.hydra.tunnel.data.export.SubscriptionManager.BUILTINS,
+                        key = { it.url }
+                    ) { b ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelect(b.url)
+                                    expanded = false
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (b.url == selected) Icons.Default.Check else Icons.Default.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = if (b.url == selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = b.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { expanded = false }) { Text("Close") } }
+        )
+    }
 }
 
 private fun flattenFolders(folders: List<Folder>): List<Pair<Folder, Int>> {

@@ -23,6 +23,7 @@ import net.hydra.tunnel.tunnel.SshTunnelBridge
 import net.hydra.tunnel.tunnel.VlessBridge
 import net.hydra.tunnel.tunnel.VmessBridge
 import net.hydra.tunnel.tunnel.TrojanBridge
+import net.hydra.tunnel.tunnel.ShadowsocksBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -775,6 +776,10 @@ class VpnRepositoryImpl @Inject constructor(
                 Log.d(TAG, "Stopping Trojan proxy bridge")
                 TrojanBridge.stop()
             }
+            TunnelType.SHADOWSOCKS -> {
+                Log.d(TAG, "Stopping Shadowsocks proxy bridge")
+                ShadowsocksBridge.stop()
+            }
             null -> {
                 // Try to stop all just in case
                 Log.d(TAG, "No tunnel type set, stopping all proxies")
@@ -868,6 +873,10 @@ class VpnRepositoryImpl @Inject constructor(
             TunnelType.TROJAN -> {
                 sent = TrojanBridge.getTunnelTxBytes()
                 received = TrojanBridge.getTunnelRxBytes()
+            }
+            TunnelType.SHADOWSOCKS -> {
+                sent = ShadowsocksBridge.getTunnelTxBytes()
+                received = ShadowsocksBridge.getTunnelRxBytes()
             }
             TunnelType.DOH -> {
                 sent = DohBridge.getTunnelTxBytes()

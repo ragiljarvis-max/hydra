@@ -341,5 +341,14 @@ data class ProfileEntity(
 
     // Folder in the profile tree; 0 = root level.
     @ColumnInfo(name = "folder_id", defaultValue = "0")
-    val folderId: Long = 0
+    val folderId: Long = 0,
+
+    @ColumnInfo(name = "ss_port", defaultValue = "8388")
+    val ssPort: Int = 8388,
+
+    @ColumnInfo(name = "ss_method", defaultValue = "aes-256-gcm")
+    val ssMethod: String = "aes-256-gcm",
+
+    @ColumnInfo(name = "ss_password", defaultValue = "")
+    val ssPassword: String = ""
 )

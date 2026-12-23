@@ -29,6 +29,53 @@ object SubscriptionManager {
     const val EXAMPLE_URL =
         "https://github.com/Au1rxx/free-vpn-subscriptions/raw/main/output/v2ray-base64.txt"
 
+
+    /** Mirrors the built-in free subscription list from the Yuki project. */
+    data class Builtin(val name: String, val url: String)
+
+    val BUILTINS: List<Builtin> = listOf(
+        Builtin("V2Ray Aggregator (all)", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"),
+        Builtin("V2Ray Aggregator (SS)", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/ss.txt"),
+        Builtin("V2Ray Aggregator (Trojan)", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/trojan.txt"),
+        Builtin("V2Ray Aggregator (VMess)", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/splitted/vmess.txt"),
+        Builtin("Shadowsocks Aggregator (all)", "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/sub/sub_merge.txt"),
+        Builtin("Shadowsocks Aggregator (Eternity)", "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/Eternity.txt"),
+        Builtin("Free-Servers", "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"),
+        Builtin("V2ray Subscription (RU)", "https://raw.githubusercontent.com/3inker/v2ray-subscription/main/subs/all_ru.txt"),
+        Builtin("V2ray Subscription (INTL)", "https://raw.githubusercontent.com/3inker/v2ray-subscription/main/subs/all_not_ru.txt"),
+        Builtin("Free VPN Subscriptions (base64)", "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/v2ray-base64.txt"),
+        Builtin("freefq/free", "https://raw.githubusercontent.com/freefq/free/master/v2"),
+        Builtin("PSG config", "https://raw.githubusercontent.com/itsyebekhe/PSG/main/config.txt"),
+        Builtin("Port-based V2Ray (VMess)", "https://raw.githubusercontent.com/hamedcode/port-based-v2ray-configs/main/sub/vmess.txt"),
+        Builtin("Port-based V2Ray (VLess)", "https://raw.githubusercontent.com/hamedcode/port-based-v2ray-configs/main/sub/vless.txt"),
+        Builtin("Port-based V2Ray (SS)", "https://raw.githubusercontent.com/hamedcode/port-based-v2ray-configs/main/sub/ss.txt"),
+        Builtin("Port-based V2Ray (Trojan)", "https://raw.githubusercontent.com/hamedcode/port-based-v2ray-configs/main/sub/trojan.txt"),
+        Builtin("SS-Collector (all)", "https://raw.githubusercontent.com/lagzian/SS-Collector/main/configs/subscription-all.b64"),
+        Builtin("MatinGhanbari V2ray (all)", "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/all_sub.txt"),
+        Builtin("V2ray Nodes (v2raynnodes)", "https://raw.githubusercontent.com/v2raynnodes/v2rayfree/main/v2ray.txt"),
+        Builtin("Ruk1ng001 freeSub", "https://raw.githubusercontent.com/Ruk1ng001/freeSub/main/v2ray"),
+        Builtin("morpheusadam V2ray (best)", "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/best.txt"),
+        Builtin("mfuu FreeProxies", "https://raw.githubusercontent.com/mfuu/FreeProxies/master/sub"),
+        Builtin("mfuu v2ray", "https://raw.githubusercontent.com/mfuu/v2ray/master/sub"),
+        Builtin("ermaoz get_subscribe", "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"),
+        Builtin("free18 v2ray", "https://raw.githubusercontent.com/free18/v2ray/main/v.txt"),
+        Builtin("NiREvil SSTime", "https://raw.githubusercontent.com/NiREvil/vless/main/sub/SSTime"),
+        Builtin("barry-far V2ray (all)", "https://raw.githubusercontent.com/barry-far/V2ray-config/main/All_Configs_Sub.txt"),
+        Builtin("awesome-vpn (all)", "https://raw.githubusercontent.com/awesome-vpn/awesome-vpn/master/all"),
+        Builtin("0xRadikal verified", "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt"),
+        Builtin("Telegram Collector (Reality)", "https://raw.githubusercontent.com/yaney01/telegram-collector/main/protocols/reality"),
+        Builtin("Telegram Collector (VLess)", "https://raw.githubusercontent.com/yaney01/telegram-collector/main/protocols/vless"),
+        Builtin("Telegram Collector (VMess)", "https://raw.githubusercontent.com/yaney01/telegram-collector/main/protocols/vmess"),
+        Builtin("Telegram Collector (Trojan)", "https://raw.githubusercontent.com/yaney01/telegram-collector/main/protocols/trojan"),
+        Builtin("Telegram Collector (SS)", "https://raw.githubusercontent.com/yaney01/telegram-collector/main/protocols/shadowsocks"),
+        Builtin("Telegram Collector (Hysteria)", "https://raw.githubusercontent.com/yaney01/telegram-collector/main/protocols/hysteria"),
+        Builtin("kobabi vless", "https://raw.githubusercontent.com/liketolivefree/kobabi/main/sub.txt"),
+        Builtin("SoliSpirit v2ray", "https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/all_configs.txt"),
+        Builtin("WLget V2Ray (64)", "https://raw.githubusercontent.com/WLget/V2Ray_configs_64/master/ConfigSub_list.txt"),
+        Builtin("free-nodes zhuhaiuk", "https://raw.githubusercontent.com/zhuhaiuk/free-nodes/main/nodes.txt"),
+        Builtin("ermaoz clash", "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml")
+    )
+
     private const val PREFS = "hydra_subscriptions"
     private const val PROBE_TIMEOUT_MS = 1200
     private const val MAX_PROBES = 6
@@ -36,20 +83,24 @@ object SubscriptionManager {
     const val KEY_VLESS = "vless"
     const val KEY_VMESS = "vmess"
     const val KEY_TROJAN = "trojan"
+    const val KEY_SHADOWSOCKS = "shadowsocks"
 
     data class Pool(
         val url: String = "",
         val vless: List<String> = emptyList(),
         val vmess: List<String> = emptyList(),
         val trojan: List<String> = emptyList(),
+        val shadowsocks: List<String> = emptyList(),
         val idxVless: Int = 0,
         val idxVmess: Int = 0,
-        val idxTrojan: Int = 0
+        val idxTrojan: Int = 0,
+        val idxShadowsocks: Int = 0
     ) {
         fun forType(key: String): List<String> = when (key) {
             KEY_VLESS -> vless
             KEY_VMESS -> vmess
             KEY_TROJAN -> trojan
+            KEY_SHADOWSOCKS -> shadowsocks
             else -> emptyList()
         }
 
@@ -57,6 +108,7 @@ object SubscriptionManager {
             KEY_VLESS -> idxVless
             KEY_VMESS -> idxVmess
             KEY_TROJAN -> idxTrojan
+            KEY_SHADOWSOCKS -> idxShadowsocks
             else -> 0
         }
 
@@ -64,6 +116,7 @@ object SubscriptionManager {
             KEY_VLESS -> copy(idxVless = value)
             KEY_VMESS -> copy(idxVmess = value)
             KEY_TROJAN -> copy(idxTrojan = value)
+            KEY_SHADOWSOCKS -> copy(idxShadowsocks = value)
             else -> this
         }
     }
@@ -103,14 +156,16 @@ object SubscriptionManager {
         val vless = mutableListOf<String>()
         val vmess = mutableListOf<String>()
         val trojan = mutableListOf<String>()
+        val shadowsocks = mutableListOf<String>()
         for (line in lines) {
             when {
                 line.startsWith("vless://", ignoreCase = true) -> vless.add(line)
                 line.startsWith("vmess://", ignoreCase = true) -> vmess.add(line)
                 line.startsWith("trojan://", ignoreCase = true) -> trojan.add(line)
+                line.startsWith("ss://", ignoreCase = true) -> shadowsocks.add(line)
             }
         }
-        return Pool(url, vless, vmess, trojan)
+        return Pool(url, vless, vmess, trojan, shadowsocks)
     }
 
     /** "host:port" of a share URI, or null when it cannot be determined. */
@@ -182,9 +237,11 @@ object SubscriptionManager {
             put("vless", JSONArray(pool.vless))
             put("vmess", JSONArray(pool.vmess))
             put("trojan", JSONArray(pool.trojan))
+            put("shadowsocks", JSONArray(pool.shadowsocks))
             put("idxVless", pool.idxVless)
             put("idxVmess", pool.idxVmess)
             put("idxTrojan", pool.idxTrojan)
+            put("idxShadowsocks", pool.idxShadowsocks)
         }
         context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
             .edit().putString(folderId.toString(), json.toString()).apply()
@@ -202,9 +259,11 @@ object SubscriptionManager {
             Pool(
                 url = o.optString("url", ""),
                 vless = arr("vless"), vmess = arr("vmess"), trojan = arr("trojan"),
+                shadowsocks = arr("shadowsocks"),
                 idxVless = o.optInt("idxVless", 0),
                 idxVmess = o.optInt("idxVmess", 0),
-                idxTrojan = o.optInt("idxTrojan", 0)
+                idxTrojan = o.optInt("idxTrojan", 0),
+                idxShadowsocks = o.optInt("idxShadowsocks", 0)
             )
         }.getOrNull()
     }
@@ -219,6 +278,7 @@ object SubscriptionManager {
         KEY_VLESS -> TunnelType.VLESS
         KEY_VMESS -> TunnelType.VMESS
         KEY_TROJAN -> TunnelType.TROJAN
+        KEY_SHADOWSOCKS -> TunnelType.SHADOWSOCKS
         else -> null
     }
 }

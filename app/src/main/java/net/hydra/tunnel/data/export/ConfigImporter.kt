@@ -132,6 +132,7 @@ class ConfigImporter @Inject constructor() {
         private const val VLESS_SCHEME = "vless://"
         private const val VMESS_SCHEME = "vmess://"
         private const val TROJAN_SCHEME = "trojan://"
+        private const val SS_SCHEME = "ss://"
     }
 
     fun parseAndImport(
@@ -198,6 +199,17 @@ class ConfigImporter @Inject constructor() {
             // Handle trojan:// URIs
             if (trimmedLine.startsWith(TROJAN_SCHEME, ignoreCase = true)) {
                 val result = parseTrojanUri(trimmedLine, index + 1)
+                when (result) {
+                    is ProfileParseResult.Success -> profiles.add(result.profile)
+                    is ProfileParseResult.Warning -> warnings.add(result.message)
+                    is ProfileParseResult.Error -> warnings.add(result.message)
+                }
+                continue
+            }
+
+            // Handle ss:// URIs (SIP002 and legacy base64 forms)
+            if (trimmedLine.startsWith(SS_SCHEME, ignoreCase = true)) {
+                val result = parseSsUri(trimmedLine, index + 1)
                 when (result) {
                     is ProfileParseResult.Success -> profiles.add(result.profile)
                     is ProfileParseResult.Warning -> warnings.add(result.message)
@@ -2335,6 +2347,81 @@ class ConfigImporter @Inject constructor() {
      * The password is the URI's userinfo (URL-decoded — Trojan passwords often
      * contain `@`/`:` which must be percent-encoded).
      */
+    /**
+     * Parse a Shadowsocks share URI.
+     *  SIP002: ss://base64url(method:password)@host:port#tag  (or plaintext method:password@)
+     *  legacy: ss://base64(method:password@host:port)#tag
+     */
+    private fun parseSsUri(uri: String, lineNum: Int): ProfileParseResult {
+        return try {
+            var body = uri.removePrefix("ss://").removePrefix("SS://").trim()
+            val tag = if (body.contains('#')) {
+                runCatching { java.net.URLDecoder.decode(body.substringAfter('#'), "UTF-8") }.getOrDefault("")
+            } else ""
+            body = body.substringBefore('#')
+            val queryIdx = body.indexOf('?')
+            if (queryIdx >= 0) body = body.substring(0, queryIdx)
+
+            var credPart: String
+            var hostPart: String
+            val at = body.lastIndexOf('@')
+            if (at > 0) {
+                credPart = body.substring(0, at)
+                hostPart = body.substring(at + 1)
+                if (!credPart.contains(':')) {
+                    credPart = decodeB64(credPart)
+                }
+            } else {
+                val decoded = decodeB64(body)
+                val at2 = decoded.lastIndexOf('@')
+                if (at2 <= 0) return ProfileParseResult.Error("Line $lineNum: Invalid ss:// URI")
+                credPart = decoded.substring(0, at2)
+                hostPart = decoded.substring(at2 + 1)
+            }
+
+            val method = credPart.substringBefore(':').trim().lowercase()
+            val password = credPart.substringAfter(':', "")
+            if (method.isEmpty() || hostPart.isBlank()) {
+                return ProfileParseResult.Error("Line $lineNum: Invalid ss:// URI")
+            }
+
+            val host: String
+            val port: Int
+            if (hostPart.startsWith('[')) {
+                val close = hostPart.indexOf(']')
+                if (close < 0) return ProfileParseResult.Error("Line $lineNum: Invalid IPv6 in ss:// URI")
+                host = hostPart.substring(1, close)
+                port = hostPart.substring(close + 1).removePrefix(":").toIntOrNull() ?: 8388
+            } else {
+                val colon = hostPart.lastIndexOf(':')
+                host = if (colon > 0) hostPart.substring(0, colon) else hostPart
+                port = if (colon > 0) hostPart.substring(colon + 1).toIntOrNull() ?: 8388 else 8388
+            }
+            if (host.isBlank() || port !in 1..65535) {
+                return ProfileParseResult.Error("Line $lineNum: Invalid server/port in ss:// URI")
+            }
+            val name = tag.ifBlank { "$host:$port" }
+            ProfileParseResult.Success(
+                ServerProfile(
+                    name = name,
+                    domain = host,
+                    tunnelType = TunnelType.SHADOWSOCKS,
+                    ssPort = port,
+                    ssMethod = method,
+                    ssPassword = password
+                )
+            )
+        } catch (e: Exception) {
+            ProfileParseResult.Error("Line $lineNum: Failed to parse ss:// URI: ${e.message}")
+        }
+    }
+
+    private fun decodeB64(input: String): String {
+        val cleaned = input.trim().replace('-', '+').replace('_', '/')
+        val bytes = runCatching { Base64.decode(cleaned, Base64.DEFAULT) }.getOrNull() ?: return ""
+        return String(bytes, Charsets.UTF_8)
+    }
+
     private fun parseTrojanUri(uri: String, lineNum: Int): ProfileParseResult {
         try {
             val withoutScheme = uri.removePrefix("trojan://").removePrefix("TROJAN://")
