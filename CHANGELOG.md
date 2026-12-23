@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v2.7.3 (code 106) — fix tree kosong setelah toolbar pindah ke TopAppBar
+
+- Regresi v2.7.2: `Column` pembungkus tree tertutup terlalu awal sehingga
+  `LazyColumn` kehilangan constraint tinggi dan seluruh card/folder tidak
+  terlihat. Struktur dipulihkan: baris fokus + `LazyColumn` dengan
+  `Modifier.weight(1f)` di dalam `Column`, dialogs setelah `Column` ditutup.
+
 ## v2.7.2 (code 105) — toolbar satu baris, tree "subs" bawaan, rotate per kartu, add via URI
 
 - Toolbar tree (New folder, Tree, Expand/collapse, Subscription) dipindah ke

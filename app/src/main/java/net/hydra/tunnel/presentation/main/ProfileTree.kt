@@ -169,12 +169,11 @@ internal fun ProfileTree(
                     }
                 }
             }
-        }
 
-        LazyColumn(
+    LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
             items(
                 items = rows,
@@ -240,6 +239,7 @@ internal fun ProfileTree(
                 }
             }
         }
+    }
 
     // ── Dialogs ────────────────────────────────────────────────────────
     when (val d = dialog) {
