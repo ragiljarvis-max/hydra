@@ -55,7 +55,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Delete
@@ -205,6 +209,7 @@ fun MainScreen(
     var showLogSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    val treeController = remember { ProfileTreeController() }
     var importText by remember { mutableStateOf("") }
     var showExportAllEncryptedDialog by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
@@ -446,6 +451,65 @@ fun MainScreen(
                     }
                 },
                 actions = {
+                    // Tree actions sit on the same line as gear/bug icons.
+                    IconButton(onClick = { treeController.dialog = FolderDialog.NewFolder(treeController.focusId ?: 0L) }) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = "New folder")
+                    }
+                    Box {
+                        IconButton(onClick = { treeController.treeMenu = true }) {
+                            Icon(Icons.Default.AccountTree, contentDescription = "Tree export / import")
+                        }
+                        DropdownMenu(
+                            expanded = treeController.treeMenu,
+                            onDismissRequest = { treeController.treeMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Export all tree") },
+                                onClick = { treeController.treeMenu = false; viewModel.exportTreeJson(null) }
+                            )
+                            if (treeController.focusId != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Export this folder") },
+                                    onClick = { treeController.treeMenu = false; viewModel.exportTreeJson(treeController.focusId) }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Import tree") },
+                                onClick = { treeController.treeMenu = false; showImportDialog = true }
+                            )
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { treeController.expandMenu = true }) {
+                            Icon(Icons.Default.UnfoldMore, contentDescription = "Expand / collapse")
+                        }
+                        DropdownMenu(
+                            expanded = treeController.expandMenu,
+                            onDismissRequest = { treeController.expandMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Expand all") },
+                                onClick = {
+                                    treeController.expandMenu = false
+                                    treeController.expanded = uiState.folders.map { it.id }.toSet()
+                                    treeController.examplesExpanded = true
+                                    treeController.subsExpanded = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Collapse all") },
+                                onClick = {
+                                    treeController.expandMenu = false
+                                    treeController.expanded = emptySet()
+                                    treeController.examplesExpanded = false
+                                    treeController.subsExpanded = false
+                                }
+                            )
+                        }
+                    }
+                    IconButton(onClick = { treeController.dialog = FolderDialog.Subscription }) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = "Subscription")
+                    }
                     if (uiState.debugLogging) {
                         IconButton(onClick = { showLogSheet = true }) {
                             Icon(Icons.Default.BugReport, contentDescription = "Debug Logs")
@@ -743,7 +807,13 @@ fun MainScreen(
                                 onProfileClick = { viewModel.setActiveProfile(it) },
                                 onProfileEdit = { onNavigateToEditProfile(it.id) },
                                 onProfileDelete = { profile ->
-                                    if (profile.isExample) {
+                                    if (profile.folderId == net.hydra.tunnel.data.export.SUBSCRIPTION_SUBS_FOLDER_ID) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "${profile.name} is managed by the subscription (subs) and cannot be deleted"
+                                            )
+                                        }
+                                    } else if (profile.isExample) {
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
                                                 "${profile.name} is a built-in example and cannot be deleted"
@@ -783,7 +853,9 @@ fun MainScreen(
                                 onAddSubscription = { name, url -> viewModel.addSubscription(name, url) },
                                 onUpdateSubscription = { folder -> viewModel.updateSubscription(folder) },
                                 onRotateSubscription = { folder -> viewModel.rotateSubscription(folder) },
-                                onRotateSubscriptionFrom = { folder, url -> viewModel.rotateSubscriptionFrom(folder, url) }
+                                onRotateSubscriptionFrom = { folder, url -> viewModel.rotateSubscriptionFrom(folder, url) },
+                                onSubsRotate = { profile -> viewModel.rotateSubsProtocol(profile) },
+                                controller = treeController
                             )
                         }
                     }
@@ -911,6 +983,15 @@ fun MainScreen(
                             onClick = {
                                 showAddMenu = false
                                 onNavigateToAddProfile("trojan")
+                            }
+                        )
+                        AddMenuGridItem(
+                            modifier = tileMod,
+                            icon = Icons.Default.Link,
+                            title = "From URI",
+                            onClick = {
+                                showAddMenu = false
+                                showImportDialog = true
                             }
                         )
                     }

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import net.hydra.tunnel.domain.model.Folder
 import net.hydra.tunnel.domain.model.PingResult
 import net.hydra.tunnel.domain.model.ServerProfile
+import net.hydra.tunnel.data.export.SUBSCRIPTION_SUBS_FOLDER_ID
 import net.hydra.tunnel.presentation.common.components.ProfileListItem
 
 /** One visible row of the flattened tree. */
@@ -64,9 +65,21 @@ private sealed class TreeRow {
     data class FolderRow(val folder: Folder, val depth: Int, val profileCount: Int) : TreeRow()
     data class ProfileRow(val profile: ServerProfile, val depth: Int) : TreeRow()
     data class ExamplesHeader(val count: Int) : TreeRow()
+    data class SubsHeader(val count: Int) : TreeRow()
 }
 
-private sealed class FolderDialog {
+/** State shared between the top-bar buttons and the tree. */
+internal class ProfileTreeController {
+    var expanded by mutableStateOf<Set<Long>>(emptySet())
+    var focusId by mutableStateOf<Long?>(null)
+    var examplesExpanded by mutableStateOf(false)
+    var subsExpanded by mutableStateOf(false)
+    var dialog by mutableStateOf<FolderDialog?>(null)
+    var treeMenu by mutableStateOf(false)
+    var expandMenu by mutableStateOf(false)
+}
+
+internal sealed class FolderDialog {
     data class NewFolder(val parentId: Long) : FolderDialog()
     data class PickSubscriptionSource(val folder: Folder) : FolderDialog()
     data object Subscription : FolderDialog()
@@ -85,7 +98,7 @@ private sealed class FolderDialog {
  *   copied/duplicated but not deleted.
  */
 @Composable
-fun ProfileTree(
+internal fun ProfileTree(
     profiles: List<ServerProfile>,
     folders: List<Folder>,
     connectedProfileId: Long?,
@@ -109,87 +122,32 @@ fun ProfileTree(
     onUpdateSubscription: (Folder) -> Unit,
     onRotateSubscription: (Folder) -> Unit,
     onRotateSubscriptionFrom: (Folder, String) -> Unit,
+    onSubsRotate: (ServerProfile) -> Unit,
+    controller: ProfileTreeController,
     modifier: Modifier = Modifier
 ) {
     val userProfiles = remember(profiles) { profiles.filter { !it.isExample } }
     val examples = remember(profiles) { profiles.filter { it.isExample } }
 
-    var expanded by remember { mutableStateOf(setOf<Long>()) }
-    var focusId by remember { mutableStateOf<Long?>(null) }
-    var examplesExpanded by remember { mutableStateOf(false) }
-    var dialog by remember { mutableStateOf<FolderDialog?>(null) }
-    var treeMenu by remember { mutableStateOf(false) }
-    var expandMenu by remember { mutableStateOf(false) }
+    val expanded = controller.expanded
+    val focusId = controller.focusId
+    val examplesExpanded = controller.examplesExpanded
+    val subsExpanded = controller.subsExpanded
+    val dialog = controller.dialog
+    val treeMenu = controller.treeMenu
+    val expandMenu = controller.expandMenu
 
     // If the focused folder disappeared (deleted), leave focus.
     if (focusId != null && folders.none { it.id == focusId }) {
-        focusId = null
+        controller.focusId = null
     }
 
-    val rows = remember(userProfiles, examples, folders, expanded, focusId, examplesExpanded) {
-        buildTreeRows(userProfiles, examples, folders, expanded, focusId, examplesExpanded)
+    val subsProfiles = remember(profiles) { profiles.filter { it.folderId == SUBSCRIPTION_SUBS_FOLDER_ID } }
+    val rows = remember(userProfiles, examples, subsProfiles, folders, expanded, focusId, examplesExpanded, subsExpanded) {
+        buildTreeRows(userProfiles, examples, subsProfiles, folders, expanded, focusId, examplesExpanded, subsExpanded)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // ── Toolbar: icon-only buttons ──────────────────────────────────
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                IconButton(onClick = { dialog = FolderDialog.NewFolder(focusId ?: 0L) }) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = "New folder")
-                }
-                Box {
-                    IconButton(onClick = { treeMenu = true }) {
-                        Icon(Icons.Default.AccountTree, contentDescription = "Tree export / import")
-                    }
-                    DropdownMenu(expanded = treeMenu, onDismissRequest = { treeMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Export all tree") },
-                            onClick = { treeMenu = false; onExportTree(null) }
-                        )
-                        if (focusId != null) {
-                            DropdownMenuItem(
-                                text = { Text("Export this folder") },
-                                onClick = { treeMenu = false; onExportTree(focusId) }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Import tree") },
-                            onClick = { treeMenu = false; onImportTree() }
-                        )
-                    }
-                }
-                Box {
-                    IconButton(onClick = { expandMenu = true }) {
-                        Icon(Icons.Default.UnfoldMore, contentDescription = "Expand / collapse")
-                    }
-                    DropdownMenu(expanded = expandMenu, onDismissRequest = { expandMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Expand all") },
-                            onClick = {
-                                expandMenu = false
-                                expanded = folders.map { it.id }.toSet()
-                                examplesExpanded = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Collapse all") },
-                            onClick = {
-                                expandMenu = false
-                                expanded = emptySet()
-                                examplesExpanded = false
-                            }
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { dialog = FolderDialog.Subscription }) {
-                    Icon(Icons.Default.CloudDownload, contentDescription = "Subscription")
-                }
-            }
             if (focusId != null) {
                 val path = folderPath(focusId!!, folders)
                 Row(
@@ -206,7 +164,7 @@ fun ProfileTree(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = { focusId = null }, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = { controller.focusId = null }, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Exit focus", modifier = Modifier.size(16.dp))
                     }
                 }
@@ -225,6 +183,7 @@ fun ProfileTree(
                         is TreeRow.FolderRow -> "folder_${row.folder.id}"
                         is TreeRow.ProfileRow -> "profile_${row.profile.id}"
                         is TreeRow.ExamplesHeader -> "examples_header"
+                        is TreeRow.SubsHeader -> "subs_header"
                     }
                 }
             ) { row ->
@@ -233,20 +192,20 @@ fun ProfileTree(
                         row = row,
                         expanded = row.folder.id in expanded,
                         onToggle = {
-                            expanded = if (row.folder.id in expanded) expanded - row.folder.id
+                            controller.expanded = if (row.folder.id in expanded) expanded - row.folder.id
                             else expanded + row.folder.id
                         },
-                        onNewSubfolder = { dialog = FolderDialog.NewFolder(row.folder.id) },
-                        onRename = { dialog = FolderDialog.Rename(row.folder) },
+                        onNewSubfolder = { controller.dialog = FolderDialog.NewFolder(row.folder.id) },
+                        onRename = { controller.dialog = FolderDialog.Rename(row.folder) },
                         onFocus = {
-                            focusId = row.folder.id
-                            expanded = expanded + row.folder.id
+                            controller.focusId = row.folder.id
+                            controller.expanded = expanded + row.folder.id
                         },
                         onExport = { onExportTree(row.folder.id) },
-                        onDelete = { dialog = FolderDialog.Delete(row.folder) },
+                        onDelete = { controller.dialog = FolderDialog.Delete(row.folder) },
                         onUpdateSubscription = onUpdateSubscription,
                         onRotateSubscription = onRotateSubscription,
-                        onPickRotateSource = { f -> dialog = FolderDialog.PickSubscriptionSource(f) }
+                        onPickRotateSource = { f -> controller.dialog = FolderDialog.PickSubscriptionSource(f) }
                     )
                     is TreeRow.ProfileRow -> Box(modifier = Modifier.padding(start = (row.depth * 14).dp)) {
                         ProfileRowItem(
@@ -262,18 +221,25 @@ fun ProfileTree(
                             onProfilePin = onProfilePin,
                             onProfilePing = onProfilePing,
                             onProfileDuplicate = onProfileDuplicate,
-                            onProfileMove = { dialog = FolderDialog.MoveProfile(row.profile) }
+                            onProfileMove = { controller.dialog = FolderDialog.MoveProfile(row.profile) },
+                            onProfileRotate = if (row.profile.folderId == SUBSCRIPTION_SUBS_FOLDER_ID) {
+                                { onSubsRotate(row.profile) }
+                            } else null
                         )
                     }
+                    is TreeRow.SubsHeader -> SubsHeaderItem(
+                        count = row.count,
+                        expanded = subsExpanded,
+                        onToggle = { controller.subsExpanded = !subsExpanded }
+                    )
                     is TreeRow.ExamplesHeader -> ExamplesHeaderItem(
                         count = row.count,
                         expanded = examplesExpanded,
-                        onToggle = { examplesExpanded = !examplesExpanded }
+                        onToggle = { controller.examplesExpanded = !examplesExpanded }
                     )
                 }
             }
         }
-    }
 
     // ── Dialogs ────────────────────────────────────────────────────────
     when (val d = dialog) {
@@ -281,58 +247,58 @@ fun ProfileTree(
             title = "New folder",
             initial = "",
             confirmLabel = "Create",
-            onDismiss = { dialog = null },
+            onDismiss = { controller.dialog = null },
             onConfirm = { name ->
                 onAddFolder(name, d.parentId)
-                if (d.parentId != 0L) expanded = expanded + d.parentId
-                dialog = null
+                if (d.parentId != 0L) controller.expanded = expanded + d.parentId
+                controller.dialog = null
             }
         )
         is FolderDialog.Subscription -> SubscriptionDialogContent(
-            onDismiss = { dialog = null },
+            onDismiss = { controller.dialog = null },
             onConfirm = { name, url ->
                 onAddSubscription(name, url)
-                dialog = null
+                controller.dialog = null
             }
         )
         is FolderDialog.PickSubscriptionSource -> SourcePickerDialog(
             title = "Rotate from subscription",
             initialUrl = d.folder.subscriptionUrl,
-            onDismiss = { dialog = null },
+            onDismiss = { controller.dialog = null },
             onConfirm = { url ->
                 onRotateSubscriptionFrom(d.folder, url)
-                dialog = null
+                controller.dialog = null
             }
         )
         is FolderDialog.Rename -> FolderNameDialog(
             title = "Rename folder",
             initial = d.folder.name,
             confirmLabel = "Rename",
-            onDismiss = { dialog = null },
+            onDismiss = { controller.dialog = null },
             onConfirm = { name ->
                 onRenameFolder(d.folder, name)
-                dialog = null
+                controller.dialog = null
             }
         )
         is FolderDialog.Delete -> AlertDialog(
-            onDismissRequest = { dialog = null },
+            onDismissRequest = { controller.dialog = null },
             title = { Text("Delete folder?") },
             text = { Text("Profiles and subfolders inside \"${d.folder.name}\" move up one level; nothing is deleted.") },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteFolder(d.folder)
-                    dialog = null
+                    controller.dialog = null
                 }) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { controller.dialog = null }) { Text("Cancel") } }
         )
         is FolderDialog.MoveProfile -> MoveToFolderDialog(
             profile = d.profile,
             folders = folders,
-            onDismiss = { dialog = null },
+            onDismiss = { controller.dialog = null },
             onPick = { target ->
                 onProfileMove(d.profile, target)
-                dialog = null
+                controller.dialog = null
             }
         )
         null -> Unit
@@ -353,7 +319,8 @@ private fun ProfileRowItem(
     onProfilePin: (ServerProfile) -> Unit,
     onProfilePing: (ServerProfile) -> Unit,
     onProfileDuplicate: (ServerProfile) -> Unit,
-    onProfileMove: () -> Unit
+    onProfileMove: () -> Unit,
+    onProfileRotate: (() -> Unit)? = null
 ) {
     ProfileListItem(
         profile = profile,
@@ -369,7 +336,8 @@ private fun ProfileRowItem(
         onPingClick = { onProfilePing(profile) },
         isPingRunning = isPingRunning,
         onDuplicateClick = { onProfileDuplicate(profile) },
-        onMoveClick = onProfileMove
+        onMoveClick = onProfileMove,
+        onRotateClick = onProfileRotate
     )
 }
 
@@ -473,6 +441,42 @@ private fun FolderRowItem(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SubsHeaderItem(count: Int, expanded: Boolean, onToggle: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle() },
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "subs",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            Text(count.toString(), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -605,7 +609,7 @@ private fun SubscriptionDialogContent(
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit
 ) {
-    var name by remember { mutableStateOf("Free VPN subscription") }
+    val name = "subs"
     var url by remember { mutableStateOf(net.hydra.tunnel.data.export.SubscriptionManager.EXAMPLE_URL) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -613,16 +617,9 @@ private fun SubscriptionDialogContent(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "One active account per protocol (VLESS / VMess / Trojan) is refreshed from the feed. Pick a built-in source or paste your own URL.",
+                    "Pick the subscription feed. One active account per protocol (VLESS / VMess / Trojan / Shadowsocks) is put into the built-in \"subs\" folder.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    label = { Text("Folder name") },
-                    modifier = Modifier.fillMaxWidth()
                 )
                 BuiltinSourceList(selected = url, onSelect = { url = it })
                 OutlinedTextField(
@@ -755,10 +752,12 @@ private fun folderPath(folderId: Long, folders: List<Folder>): List<Folder> {
 private fun buildTreeRows(
     userProfiles: List<ServerProfile>,
     examples: List<ServerProfile>,
+    subsProfiles: List<ServerProfile>,
     folders: List<Folder>,
     expanded: Set<Long>,
     focusId: Long?,
-    examplesExpanded: Boolean
+    examplesExpanded: Boolean,
+    subsExpanded: Boolean
 ): List<TreeRow> {
     val byParent = folders.groupBy { it.parentId }
     val profByFolder = userProfiles.groupBy { it.folderId }
@@ -797,6 +796,10 @@ private fun buildTreeRows(
             addFolder(f, 0)
         }
         for (p in profByFolder[0L].orEmpty()) rows.add(TreeRow.ProfileRow(p, 0))
+        rows.add(TreeRow.SubsHeader(subsProfiles.size))
+        if (subsExpanded) {
+            for (s in subsProfiles) rows.add(TreeRow.ProfileRow(s, 1))
+        }
         rows.add(TreeRow.ExamplesHeader(examples.size))
         if (examplesExpanded) {
             for (e in examples) rows.add(TreeRow.ProfileRow(e, 1))

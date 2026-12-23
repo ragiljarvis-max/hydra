@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## v2.7.2 (code 105) — toolbar satu baris, tree "subs" bawaan, rotate per kartu, add via URI
+
+- Toolbar tree (New folder, Tree, Expand/collapse, Subscription) dipindah ke
+  TopAppBar sehingga sebaris dengan ikon Debug (bug) dan Settings (gear);
+  baris ikon di dalam tree dihapus. Ikon Tree punya popup (Export all tree /
+  Export this folder / Import tree); Expand/collapse satu ikon dengan popup
+  (Expand all / Collapse all) yang ikut membuka header `subs` & Examples.
+- Folder **subs** bawaan setara Examples: independen, tanpa opsi hapus/rename,
+  berisi satu akun per protokol (VLESS, VMess, Trojan, Shadowsocks) hasil
+  generator subscription. Profil di dalamnya ditandai `folderId = -1`
+  (`SUBSCRIPTION_SUBS_FOLDER_ID`) dan diblokir dari hapus.
+- Rotate 1 akun 1 protokol lewat menu titik tiga di kartu profil `subs`
+  ("Rotate account"): hanya protokol itu yang diganti ke node berikutnya dari
+  pool feed; pool lama dipakai ulang, fetch ulang hanya bila kosong.
+- Dialog Subscription kini hanya memilih sumber feed (tanpa nama folder);
+  feed disimpan di prefs `hydra_subscriptions/subs_source`, isi `subs`
+  di-refresh di tempat.
+- Menu **Add** punya tile **From URI**: menempel `vless://`, `vmess://`,
+  `trojan://`, atau `ss://` langsung menambah akun.
+
 ## v2.7.1 (code 104) — mirror subs Yuki, dropdown rotate, Shadowsocks, toolbar icon, buang check-update & donasi
 
 - **Subscription Yuki**: seluruh daftar feed bawaan `yuki`

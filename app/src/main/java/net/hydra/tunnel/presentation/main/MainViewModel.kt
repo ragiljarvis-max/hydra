@@ -7,6 +7,7 @@ import net.hydra.tunnel.data.export.ConfigImporter
 import net.hydra.tunnel.data.export.ImportResult
 import net.hydra.tunnel.data.export.TreeBundle
 import net.hydra.tunnel.data.export.SubscriptionManager
+import net.hydra.tunnel.data.export.SUBSCRIPTION_SUBS_FOLDER_ID
 import net.hydra.tunnel.data.local.database.FolderDao
 import net.hydra.tunnel.data.local.database.FolderEntity
 import net.hydra.tunnel.domain.model.Folder
@@ -638,25 +639,54 @@ class MainViewModel @Inject constructor(
         SubscriptionManager.KEY_SHADOWSOCKS
     )
 
+    /** Sets the feed for the built-in "subs" tree and fills one account per protocol. */
     fun addSubscription(name: String, url: String) {
-        val trimmedName = name.trim().ifEmpty { "Subscription" }
         val trimmedUrl = url.trim()
         if (trimmedUrl.isEmpty()) {
             _uiState.value = _uiState.value.copy(error = "Subscription URL is empty")
             return
         }
+        appContext.getSharedPreferences("hydra_subscriptions", android.content.Context.MODE_PRIVATE)
+            .edit().putString(SUBS_SOURCE_KEY, trimmedUrl).apply()
         viewModelScope.launch {
-            val max = folderDao.getMaxSortOrder(0L) ?: -1
-            val now = System.currentTimeMillis()
-            val id = folderDao.insertFolder(
-                FolderEntity(
-                    name = trimmedName, parentId = 0L, sortOrder = max + 1,
-                    subscriptionUrl = trimmedUrl, createdAt = now, updatedAt = now
-                )
-            )
-            refreshSubscription(id, trimmedUrl, rotate = false)
+            withContext(Dispatchers.IO) { SubscriptionManager.clearPool(appContext, SUBSCRIPTION_SUBS_FOLDER_ID) }
+            refreshSubscription(SUBSCRIPTION_SUBS_FOLDER_ID, trimmedUrl, rotate = false)
         }
     }
+
+    /** Rotates the single account of [profile]'s protocol inside the "subs" tree. */
+    fun rotateSubsProtocol(profile: ServerProfile) {
+        val key = when (profile.tunnelType) {
+            TunnelType.VLESS -> SubscriptionManager.KEY_VLESS
+            TunnelType.VMESS -> SubscriptionManager.KEY_VMESS
+            TunnelType.TROJAN -> SubscriptionManager.KEY_TROJAN
+            TunnelType.SHADOWSOCKS -> SubscriptionManager.KEY_SHADOWSOCKS
+            else -> return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                var pool: SubscriptionManager.Pool? = SubscriptionManager.loadPool(appContext, SUBSCRIPTION_SUBS_FOLDER_ID)
+                if (pool == null || pool.forType(key).isEmpty()) {
+                    val url = appContext.getSharedPreferences("hydra_subscriptions", android.content.Context.MODE_PRIVATE)
+                        .getString(SUBS_SOURCE_KEY, null) ?: SubscriptionManager.EXAMPLE_URL
+                    val raw = SubscriptionManager.fetch(url) ?: return@withContext
+                    val fresh = SubscriptionManager.buildPool(url, SubscriptionManager.decodeFeed(raw))
+                    pool = if (pool != null) fresh.copy(
+                        idxVless = pool.idxVless, idxVmess = pool.idxVmess,
+                        idxTrojan = pool.idxTrojan, idxShadowsocks = pool.idxShadowsocks
+                    ) else fresh
+                }
+                val p = pool ?: return@withContext
+                val list = p.forType(key)
+                val pick = SubscriptionManager.pickActive(list, p.indexFor(key) + 1) ?: return@withContext
+                writeSubscriptionProfile(SUBSCRIPTION_SUBS_FOLDER_ID, key, pick.first)
+                SubscriptionManager.savePool(appContext, SUBSCRIPTION_SUBS_FOLDER_ID, p.withIndex(key, pick.second))
+            }
+        }
+    }
+
+    private val SUBS_SOURCE_KEY = "subs_source"
+
 
     fun updateSubscription(folder: Folder) {
         viewModelScope.launch { refreshSubscription(folder.id, folder.subscriptionUrl, rotate = false) }

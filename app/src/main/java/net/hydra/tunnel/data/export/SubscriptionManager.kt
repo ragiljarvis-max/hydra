@@ -24,6 +24,9 @@ import android.util.Base64
  * advances to the next candidate, so a dead node can be replaced without
  * waiting for the feed to update.
  */
+/** Sentinel folder id of the built-in "subs" tree; never a row in `folders`. */
+const val SUBSCRIPTION_SUBS_FOLDER_ID = -1L
+
 object SubscriptionManager {
 
     const val EXAMPLE_URL =

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCode2
@@ -68,6 +69,7 @@ fun ProfileListItem(
     isPingRunning: Boolean = false,
     onDuplicateClick: (() -> Unit)? = null,
     onMoveClick: (() -> Unit)? = null,
+    onRotateClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showExportMenu by remember { mutableStateOf(false) }
@@ -364,6 +366,16 @@ fun ProfileListItem(
                                 leadingIcon = {
                                     Icon(Icons.Default.QrCode2, contentDescription = null)
                                 }
+                            )
+                        }
+                        if (onRotateClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Rotate account") },
+                                onClick = {
+                                    showExportMenu = false
+                                    onRotateClick()
+                                },
+                                leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) }
                             )
                         }
                         if (onDuplicateClick != null) {
