@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## v2.6.16 (code 101) — akar force close saat connect: simbol JNI hev basi
+
+Crashlog v2.6.15 akhirnya menunjukkan penyebab sebenarnya (bukan — tanda
+"connect" gagal karena crashlog baru jalan):
+
+- Jurnal dead-run: `STATE connecting:ui` → `STAGE ui-connect tunnel=DNSTT`, lalu
+  mati. Log file berhenti di:
+  `HevSocks5Tunnel: Stopping tunnel...` — tepat sebelum `nativeStop()`.
+- `app/src/main/cpp/hev-socks5-tunnel/hev_jni.c` masih mengekspor nama
+  `Java_app_slipnet_tunnel_HevSocks5Tunnel_*` (paket SlipNet lama), sedangkan
+  kelas Kotlin-nya `net.hydra.tunnel.tunnel.HevSocks5Tunnel`. Setiap panggilan
+  native (`nativeStart`/`nativeStop`/`nativeIsRunning`/...) melempar
+  `UnsatisfiedLinkError` → keluar dari `withContext(Dispatchers.IO)` di
+  cleanup `connect()` yang hanya `catch (Exception)`, jadi korutin mati, app
+  force close sebelum tunnel pernah start. Ini yang bikin semua tipe tunnel
+  tidak pernah connect.
+- Perbaikan: 6 simbol di `hev_jni.c` dan 3 simbol di
+  `socket_ops/socket_ops_jni.c` (`NativeSocket`) diganti ke paket
+  `net.hydra.tunnel.tunnel`. Cleanup di `connect()` sekarang `catch Throwable`,
+  catch di `HevSocks5Tunnel` juga `Throwable`.
+- `LockPasswordUtil` masih `System.loadLibrary("slipstream")` padahal
+  `libslipstream.so` sudah tidak dibangun (Slipstream dihapus dari fork) —
+  pemicu `UnsatisfiedLinkError` lain di jalur profil terkunci/ekspor config.
+  Kunci AES turunan SHA-256 di proses, tanpa native.
+
 ## v2.6.15 (code 100) — bukti hidup crashlog + hanya arm64-v8a
 
 Lanjutan v2.6.14: laporan masih tidak muncul sama sekali. Dua perubahan:

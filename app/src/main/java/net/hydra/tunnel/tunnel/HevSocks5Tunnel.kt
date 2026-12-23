@@ -93,7 +93,7 @@ object HevSocks5Tunnel {
                 Log.e(TAG, "Failed to start tunnel: error code $result")
                 Result.failure(RuntimeException("Failed to start tunnel: error $result"))
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Exception starting tunnel", e)
             Result.failure(e)
         }
@@ -131,7 +131,7 @@ object HevSocks5Tunnel {
             } else {
                 Log.i(TAG, "Tunnel stopped")
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(TAG, "Error stopping tunnel", e)
         }
     }
@@ -143,7 +143,7 @@ object HevSocks5Tunnel {
         if (!isLibraryLoaded) return false
         return try {
             nativeIsRunning()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             false
         }
     }

@@ -44,7 +44,7 @@ static int set_ttl_both(int fd, int ttl) {
 }
 
 JNIEXPORT jint JNICALL
-Java_app_slipnet_tunnel_NativeSocket_nativeSetIpTtl(
+Java_net_hydra_tunnel_tunnel_NativeSocket_nativeSetIpTtl(
         JNIEnv *env, jclass clazz, jint fd, jint ttl) {
     return set_ttl_both(fd, ttl);
 }
@@ -60,7 +60,7 @@ Java_app_slipnet_tunnel_NativeSocket_nativeSetIpTtl(
  * non-fatal and continue with whatever MSS the handshake negotiated).
  */
 JNIEXPORT jint JNICALL
-Java_app_slipnet_tunnel_NativeSocket_nativeSetTcpMaxSeg(
+Java_net_hydra_tunnel_tunnel_NativeSocket_nativeSetTcpMaxSeg(
         JNIEnv *env, jclass clazz, jint fd, jint mss) {
     if (fd < 0 || mss < 40) return -EINVAL;
     int v = mss;
@@ -91,7 +91,7 @@ Java_app_slipnet_tunnel_NativeSocket_nativeSetTcpMaxSeg(
  * Requirement: fakeLen == realLen. Caller pads/truncates as needed.
  */
 JNIEXPORT jint JNICALL
-Java_app_slipnet_tunnel_NativeSocket_nativeSendFakeThenSwap(
+Java_net_hydra_tunnel_tunnel_NativeSocket_nativeSendFakeThenSwap(
         JNIEnv *env, jclass clazz,
         jint fd,
         jbyteArray fake, jbyteArray real,

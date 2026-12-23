@@ -306,15 +306,18 @@ class SlipNetVpnService : VpnService() {
             // This handles the case where onDestroy() sent stop signals but
             // didn't wait for native code to release ports (e.g. abandoned Rust threads).
             withContext(Dispatchers.IO) {
-                try { stopCurrentProxy() } catch (_: Exception) {}
+                // catch Throwable, not Exception: a missing JNI symbol used to throw
+                // UnsatisfiedLinkError here, escape the coroutine and kill the app
+                // at connect before anything was even started.
+                try { stopCurrentProxy() } catch (_: Throwable) {}
                 // Process-level singletons — a previous service instance may have left
                 // listeners alive even though currentTunnelType has been reset.
                 // Stop ALL bridge types to ensure ports are freed.
-                try { HevSocks5Tunnel.stop() } catch (_: Exception) {}
-                try { DnsttSocksBridge.stop() } catch (_: Exception) {}
-                try { SshTunnelBridge.stopAll() } catch (_: Exception) {}
-                try { Socks5ProxyBridge.stopAll() } catch (_: Exception) {}
-                try { DnsttBridge.stopClient() } catch (_: Exception) {}
+                try { HevSocks5Tunnel.stop() } catch (_: Throwable) {}
+                try { DnsttSocksBridge.stop() } catch (_: Throwable) {}
+                try { SshTunnelBridge.stopAll() } catch (_: Throwable) {}
+                try { Socks5ProxyBridge.stopAll() } catch (_: Throwable) {}
+                try { DnsttBridge.stopClient() } catch (_: Throwable) {}
                 // Give native threads extra time to fully release ports after stop.
                 // The Go tunnels (DNSTT/NoizDNS) may take a moment to close listeners.
                 delay(300)

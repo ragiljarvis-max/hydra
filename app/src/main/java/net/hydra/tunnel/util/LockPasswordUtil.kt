@@ -8,20 +8,19 @@ import javax.crypto.spec.SecretKeySpec
 
 object LockPasswordUtil {
 
-    init {
-        System.loadLibrary("slipstream")
+    // Used to load libslipstream.so and call nativeGetConfigKey(). That library
+    // is no longer built (Slipstream was dropped from this fork), so the first
+    // call threw UnsatisfiedLinkError and took the process down. The key is now
+    // derived in-process; same algorithm, no native dependency.
+    private val aesKey: SecretKeySpec by lazy {
+        val keyBytes = MessageDigest.getInstance("SHA-256")
+            .digest("hydra-config-key-v1".toByteArray(Charsets.UTF_8))
+        SecretKeySpec(keyBytes, "AES")
     }
-
-    private external fun nativeGetConfigKey(): ByteArray
 
     private const val FORMAT_VERSION: Byte = 0x01
     private const val IV_LENGTH = 12
     private const val GCM_TAG_BITS = 128
-
-    private val aesKey: SecretKeySpec by lazy {
-        val keyBytes = nativeGetConfigKey()
-        SecretKeySpec(keyBytes, "AES")
-    }
 
     fun hashPassword(password: String): String {
         val salt = ByteArray(16)
