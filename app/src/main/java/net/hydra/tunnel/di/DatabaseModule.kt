@@ -3,6 +3,7 @@ package net.hydra.tunnel.di
 import android.content.Context
 import androidx.room.Room
 import net.hydra.tunnel.data.local.database.ChainDao
+import net.hydra.tunnel.data.local.database.FolderDao
 import net.hydra.tunnel.data.local.database.ProfileDao
 import net.hydra.tunnel.data.local.database.SlipNetDatabase
 import dagger.Module
@@ -67,7 +68,8 @@ object DatabaseModule {
                 SlipNetDatabase.MIGRATION_42_43,
                 SlipNetDatabase.MIGRATION_43_44,
                 SlipNetDatabase.MIGRATION_44_45,
-                SlipNetDatabase.MIGRATION_45_46
+                SlipNetDatabase.MIGRATION_45_46,
+                SlipNetDatabase.MIGRATION_46_47
             )
             .fallbackToDestructiveMigrationFrom(1, 2, 3, 4)
             .fallbackToDestructiveMigrationOnDowngrade()
@@ -78,6 +80,12 @@ object DatabaseModule {
     @Singleton
     fun provideProfileDao(database: SlipNetDatabase): ProfileDao {
         return database.profileDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideFolderDao(database: SlipNetDatabase): FolderDao {
+        return database.folderDao()
     }
 
     @Provides

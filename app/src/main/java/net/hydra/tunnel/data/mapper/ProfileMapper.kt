@@ -45,6 +45,7 @@ class ProfileMapper @Inject constructor(
             socksPassword = entity.socksPassword.ifBlank { null },
             isActive = entity.isActive,
             isExample = entity.isExample,
+            folderId = entity.folderId,
             createdAt = entity.createdAt,
             updatedAt = entity.updatedAt,
             tunnelType = TunnelType.fromValue(entity.tunnelType),
@@ -244,7 +245,8 @@ class ProfileMapper @Inject constructor(
             trojanTransport = profile.trojanTransport,
             trojanWsPath = profile.trojanWsPath,
             trojanSni = profile.trojanSni,
-            trojanAllowInsecure = profile.trojanAllowInsecure
+            trojanAllowInsecure = profile.trojanAllowInsecure,
+            folderId = profile.folderId
         )
     }
 

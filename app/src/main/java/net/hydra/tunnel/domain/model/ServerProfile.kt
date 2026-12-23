@@ -16,6 +16,8 @@ data class ServerProfile(
     val isActive: Boolean = false,
     /** Ships with the app; the UI must not let it be deleted. */
     val isExample: Boolean = false,
+    /** Folder in the profile tree; 0 = root level. */
+    val folderId: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     // Tunnel type selection (DNSTT is more stable)

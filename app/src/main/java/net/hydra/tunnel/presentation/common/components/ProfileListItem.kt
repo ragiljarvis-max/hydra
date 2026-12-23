@@ -18,6 +18,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCode2
@@ -64,6 +66,8 @@ fun ProfileListItem(
     onPinClick: () -> Unit,
     onPingClick: () -> Unit,
     isPingRunning: Boolean = false,
+    onDuplicateClick: (() -> Unit)? = null,
+    onMoveClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showExportMenu by remember { mutableStateOf(false) }
@@ -360,6 +364,26 @@ fun ProfileListItem(
                                 leadingIcon = {
                                     Icon(Icons.Default.QrCode2, contentDescription = null)
                                 }
+                            )
+                        }
+                        if (onDuplicateClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Copy / duplicate") },
+                                onClick = {
+                                    showExportMenu = false
+                                    onDuplicateClick()
+                                },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) }
+                            )
+                        }
+                        if (onMoveClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Move to folder") },
+                                onClick = {
+                                    showExportMenu = false
+                                    onMoveClick()
+                                },
+                                leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) }
                             )
                         }
                         DropdownMenuItem(

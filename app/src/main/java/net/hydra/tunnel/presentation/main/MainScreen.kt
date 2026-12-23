@@ -741,72 +741,56 @@ fun MainScreen(
                                 }
                             }
 
-                            LazyColumn(
-                                state = lazyListState,
-                                contentPadding = PaddingValues(
-                                    start = 16.dp, end = 16.dp,
-                                    top = 8.dp,
-                                    bottom = 200.dp + navBarPadding.calculateBottomPadding()
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(
-                                items = uiState.profiles,
-                                key = { it.id }
-                            ) { profile ->
-                                val isConnected = uiState.connectedProfileId == profile.id
-
-                                ReorderableItem(reorderableLazyListState, key = profile.id) { isDragging ->
-                                    val elevation = if (isDragging) 8.dp else 0.dp
-
-                                    ProfileListItem(
-                                        profile = profile,
-                                        isSelected = profile.isActive,
-                                        isConnected = isConnected,
-                                        pingResult = uiState.pingResults[profile.id],
-                                        onClick = { viewModel.setActiveProfile(profile) },
-                                        onEditClick = { onNavigateToEditProfile(profile.id) },
-                                        onDeleteClick = {
-                                            if (profile.isExample) {
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        "${profile.name} is a built-in example and cannot be deleted"
-                                                    )
-                                                }
-                                            } else if (isConnected) {
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        "Disconnect VPN before deleting this profile"
-                                                    )
-                                                }
-                                            } else {
-                                                profileToDelete = profile
-                                            }
-                                        },
-                                        onExportClick = {
-                                            exportLockProfile = profile
-                                            exportLockEnabled = false
-                                            exportLockPassword = ""
-                                            exportLockMode = "export"
-                                        },
-                                        onShareQrClick = {
-                                            exportLockProfile = profile
-                                            exportLockEnabled = false
-                                            exportLockPassword = ""
-                                            exportLockMode = "qr"
-                                        },
-                                        onPinClick = { viewModel.togglePinProfile(profile) },
-                                        onPingClick = { viewModel.pingSingleProfile(profile) },
-                                        isPingRunning = uiState.isPingRunning,
-                                        modifier = Modifier
-                                            .longPressDraggableHandle()
-                                            .shadow(elevation, RoundedCornerShape(12.dp))
-                                            .zIndex(if (isDragging) 1f else 0f)
-                                    )
-                                }
-                            }
-                            }
+                            ProfileTree(
+                                profiles = uiState.profiles,
+                                folders = uiState.folders,
+                                connectedProfileId = uiState.connectedProfileId,
+                                pingResults = uiState.pingResults,
+                                isPingRunning = uiState.isPingRunning,
+                                onProfileClick = { viewModel.setActiveProfile(it) },
+                                onProfileEdit = { onNavigateToEditProfile(it.id) },
+                                onProfileDelete = { profile ->
+                                    if (profile.isExample) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "${profile.name} is a built-in example and cannot be deleted"
+                                            )
+                                        }
+                                    } else if (uiState.connectedProfileId == profile.id) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Disconnect VPN before deleting this profile"
+                                            )
+                                        }
+                                    } else {
+                                        profileToDelete = profile
+                                    }
+                                },
+                                onProfileExport = { profile ->
+                                    exportLockProfile = profile
+                                    exportLockEnabled = false
+                                    exportLockPassword = ""
+                                    exportLockMode = "export"
+                                },
+                                onProfileQr = { profile ->
+                                    exportLockProfile = profile
+                                    exportLockEnabled = false
+                                    exportLockPassword = ""
+                                    exportLockMode = "qr"
+                                },
+                                onProfilePin = { viewModel.togglePinProfile(it) },
+                                onProfilePing = { viewModel.pingSingleProfile(it) },
+                                onProfileDuplicate = { viewModel.duplicateProfile(it) },
+                                onProfileMove = { profile, folderId -> viewModel.moveProfileToFolder(profile, folderId) },
+                                onAddFolder = { name, parentId -> viewModel.addFolder(name, parentId) },
+                                onRenameFolder = { folder, name -> viewModel.renameFolder(folder, name) },
+                                onDeleteFolder = { viewModel.deleteFolder(it) },
+                                onExportTree = { rootFolderId -> viewModel.exportTreeJson(rootFolderId) },
+                                onImportTree = { showImportDialog = true },
+                                onAddSubscription = { name, url -> viewModel.addSubscription(name, url) },
+                                onUpdateSubscription = { folder -> viewModel.updateSubscription(folder) },
+                                onRotateSubscription = { folder -> viewModel.rotateSubscription(folder) }
+                            )
                         }
                     }
                 }

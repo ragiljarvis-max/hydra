@@ -6,13 +6,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ProfileEntity::class, ChainEntity::class],
-    version = 46,
+    entities = [ProfileEntity::class, ChainEntity::class, FolderEntity::class],
+    version = 47,
     exportSchema = true
 )
 abstract class SlipNetDatabase : RoomDatabase() {
     abstract fun profileDao(): ProfileDao
     abstract fun chainDao(): ChainDao
+    abstract fun folderDao(): FolderDao
 
     companion object {
         const val DATABASE_NAME = "slipstream_database"
@@ -648,6 +649,22 @@ abstract class SlipNetDatabase : RoomDatabase() {
         val MIGRATION_45_46 = object : Migration(45, 46) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE server_profiles ADD COLUMN is_example INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** v2.7.0: folder tree (unlimited nesting) + profile.folder_id. */
+        val MIGRATION_46_47 = object : Migration(46, 47) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS folders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    name TEXT NOT NULL,
+                    parent_id INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    subscription_url TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL DEFAULT 0
+                )""")
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN folder_id INTEGER NOT NULL DEFAULT 0")
             }
         }
 

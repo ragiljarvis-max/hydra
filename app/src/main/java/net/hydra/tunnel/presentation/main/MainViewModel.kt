@@ -5,6 +5,11 @@ import androidx.lifecycle.viewModelScope
 import net.hydra.tunnel.data.export.ConfigExporter
 import net.hydra.tunnel.data.export.ConfigImporter
 import net.hydra.tunnel.data.export.ImportResult
+import net.hydra.tunnel.data.export.TreeBundle
+import net.hydra.tunnel.data.export.SubscriptionManager
+import net.hydra.tunnel.data.local.database.FolderDao
+import net.hydra.tunnel.data.local.database.FolderEntity
+import net.hydra.tunnel.domain.model.Folder
 import net.hydra.tunnel.data.local.datastore.PreferencesDataStore
 import net.hydra.tunnel.domain.model.ChainValidation
 import net.hydra.tunnel.domain.model.ConnectionState
@@ -60,6 +65,7 @@ data class MainUiState(
     val debugLogging: Boolean = false,
     // Profile list state
     val profiles: List<ServerProfile> = emptyList(),
+    val folders: List<Folder> = emptyList(),
     val chains: List<ProfileChain> = emptyList(),
     val connectedProfileId: Long? = null,
     val connectedChainId: Long? = null,
@@ -111,7 +117,9 @@ class MainViewModel @Inject constructor(
     private val resolverScannerRepository: ResolverScannerRepository,
     private val configExporter: ConfigExporter,
     private val configImporter: ConfigImporter,
-    private val preferencesDataStore: PreferencesDataStore
+    private val preferencesDataStore: PreferencesDataStore,
+    private val folderDao: FolderDao,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -128,6 +136,7 @@ class MainViewModel @Inject constructor(
         observeDnsPoolScan()
         observeProfiles()
         observeChains()
+        observeFolders()
         observeProxyOnlyMode()
         observeDebugLogging()
         checkFirstLaunch()
@@ -587,6 +596,13 @@ class MainViewModel @Inject constructor(
     }
 
     fun parseImportConfig(json: String, bundlePassword: String? = null) {
+        // A tree bundle (folders + profiles) is handled here so normal config
+        // imports keep their existing preview flow.
+        val tree = TreeBundle.parse(json)
+        if (tree != null) {
+            importTree(tree, targetFolderId = 0L)
+            return
+        }
         val result = configImporter.parseAndImport(
             json, connectionManager.getDeviceId(), bundlePassword
         )
@@ -632,6 +648,284 @@ class MainViewModel @Inject constructor(
 
     fun cancelImport() {
         _uiState.value = _uiState.value.copy(importPreview = null)
+    }
+
+    // ── Subscriptions ───────────────────────────────────────────────────
+
+    private val SUB_KEYS = listOf(
+        SubscriptionManager.KEY_VLESS,
+        SubscriptionManager.KEY_VMESS,
+        SubscriptionManager.KEY_TROJAN
+    )
+
+    fun addSubscription(name: String, url: String) {
+        val trimmedName = name.trim().ifEmpty { "Subscription" }
+        val trimmedUrl = url.trim()
+        if (trimmedUrl.isEmpty()) {
+            _uiState.value = _uiState.value.copy(error = "Subscription URL is empty")
+            return
+        }
+        viewModelScope.launch {
+            val max = folderDao.getMaxSortOrder(0L) ?: -1
+            val now = System.currentTimeMillis()
+            val id = folderDao.insertFolder(
+                FolderEntity(
+                    name = trimmedName, parentId = 0L, sortOrder = max + 1,
+                    subscriptionUrl = trimmedUrl, createdAt = now, updatedAt = now
+                )
+            )
+            refreshSubscription(id, trimmedUrl, rotate = false)
+        }
+    }
+
+    fun updateSubscription(folder: Folder) {
+        viewModelScope.launch { refreshSubscription(folder.id, folder.subscriptionUrl, rotate = false) }
+    }
+
+    fun rotateSubscription(folder: Folder) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                // No cached candidates: fetch once, then rotate from the new pool.
+                var pool: SubscriptionManager.Pool =
+                    SubscriptionManager.loadPool(appContext, folder.id) ?: run {
+                        val raw = SubscriptionManager.fetch(folder.subscriptionUrl) ?: return@withContext
+                        SubscriptionManager.buildPool(folder.subscriptionUrl, SubscriptionManager.decodeFeed(raw))
+                    }
+                for (key in SUB_KEYS) {
+                    val list = pool.forType(key)
+                    if (list.isEmpty()) continue
+                    val pick = SubscriptionManager.pickActive(list, pool.indexFor(key) + 1) ?: continue
+                    writeSubscriptionProfile(folder.id, key, pick.first)
+                    pool = pool.withIndex(key, pick.second)
+                }
+                SubscriptionManager.savePool(appContext, folder.id, pool)
+            }
+        }
+    }
+
+    private suspend fun refreshSubscription(folderId: Long, url: String, rotate: Boolean) {
+        withContext(Dispatchers.IO) {
+            val raw = SubscriptionManager.fetch(url)
+            if (raw == null) {
+                _uiState.value = _uiState.value.copy(error = "Subscription fetch failed: no network or URL invalid")
+                return@withContext
+            }
+            val lines = SubscriptionManager.decodeFeed(raw)
+            if (lines.isEmpty()) {
+                _uiState.value = _uiState.value.copy(error = "Subscription feed contained no URIs")
+                return@withContext
+            }
+            val prev = SubscriptionManager.loadPool(appContext, folderId)
+            var pool = SubscriptionManager.buildPool(url, lines).let { fresh ->
+                if (prev != null) fresh.copy(
+                    idxVless = prev.idxVless, idxVmess = prev.idxVmess, idxTrojan = prev.idxTrojan
+                ) else fresh
+            }
+            SubscriptionManager.savePool(appContext, folderId, pool)
+            var created = 0
+            for (key in SUB_KEYS) {
+                val list = pool.forType(key)
+                if (list.isEmpty()) continue
+                val start = if (rotate) pool.indexFor(key) + 1 else pool.indexFor(key)
+                val pick = SubscriptionManager.pickActive(list, start) ?: continue
+                if (writeSubscriptionProfile(folderId, key, pick.first)) created++
+                pool = pool.withIndex(key, pick.second)
+            }
+            SubscriptionManager.savePool(appContext, folderId, pool)
+            _uiState.value = _uiState.value.copy(
+                error = if (created == 0) "No usable VLESS/VMess/Trojan node in subscription" else null
+            )
+        }
+    }
+
+    /** Parses [uri] and stores it as the single profile of its protocol in [folderId]. */
+    private suspend fun writeSubscriptionProfile(folderId: Long, key: String, uri: String): Boolean {
+        val type = SubscriptionManager.tunnelTypeForKey(key) ?: return false
+        val result = configImporter.parseAndImport(uri, connectionManager.getDeviceId())
+        if (result !is ImportResult.Success || result.profiles.isEmpty()) return false
+        val existing = _uiState.value.profiles.filter { it.folderId == folderId && it.tunnelType == type }
+        val incoming = result.profiles.first().copy(
+            name = "SUB ${type.displayName}", folderId = folderId, isExample = false, isActive = false
+        )
+        val old = existing.firstOrNull()
+        if (old != null) {
+            profileRepository.updateProfile(incoming.copy(id = old.id, sortOrder = old.sortOrder))
+            existing.drop(1).forEach { profileRepository.deleteProfile(it.id) }
+        } else {
+            saveProfileUseCase(incoming)
+        }
+        return true
+    }
+
+    // ── Folder tree ─────────────────────────────────────────────────────
+
+    private fun observeFolders() {
+        viewModelScope.launch {
+            folderDao.getAllFolders().collect { entities ->
+                _uiState.value = _uiState.value.copy(folders = entities.map { it.toFolder() })
+            }
+        }
+    }
+
+    private fun FolderEntity.toFolder() = Folder(
+        id = id, name = name, parentId = parentId, sortOrder = sortOrder,
+        subscriptionUrl = subscriptionUrl, createdAt = createdAt, updatedAt = updatedAt
+    )
+
+    fun addFolder(name: String, parentId: Long = 0L) {
+        val trimmed = name.trim().ifEmpty { "New folder" }
+        viewModelScope.launch {
+            val max = folderDao.getMaxSortOrder(parentId) ?: -1
+            val now = System.currentTimeMillis()
+            folderDao.insertFolder(
+                FolderEntity(name = trimmed, parentId = parentId, sortOrder = max + 1, createdAt = now, updatedAt = now)
+            )
+        }
+    }
+
+    fun renameFolder(folder: Folder, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            folderDao.updateFolder(
+                FolderEntity(
+                    id = folder.id, name = trimmed, parentId = folder.parentId,
+                    sortOrder = folder.sortOrder, subscriptionUrl = folder.subscriptionUrl,
+                    createdAt = folder.createdAt, updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun deleteFolder(folder: Folder) {
+        viewModelScope.launch {
+            // Children (folders and profiles) move up one level instead of being
+            // deleted: deleting a folder must never destroy profiles by surprise.
+            folderDao.reparentChildren(folder.id, folder.parentId)
+            for (p in _uiState.value.profiles) {
+                if (p.folderId == folder.id) {
+                    profileRepository.updateProfile(p.copy(folderId = folder.parentId))
+                }
+            }
+            folderDao.deleteFolder(folder.id)
+        }
+    }
+
+    /** Moves [folder] under [newParentId], refusing cycles (into itself/descendant). */
+    fun moveFolder(folder: Folder, newParentId: Long) {
+        if (folder.id == newParentId) return
+        val folders = _uiState.value.folders
+        var cursor = newParentId
+        var guard = 0
+        while (cursor != 0L && guard++ < 1000) {
+            if (cursor == folder.id) return
+            cursor = folders.firstOrNull { it.id == cursor }?.parentId ?: 0L
+        }
+        viewModelScope.launch {
+            folderDao.updateFolder(
+                FolderEntity(
+                    id = folder.id, name = folder.name, parentId = newParentId,
+                    sortOrder = folder.sortOrder, subscriptionUrl = folder.subscriptionUrl,
+                    createdAt = folder.createdAt, updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun moveProfileToFolder(profile: ServerProfile, folderId: Long) {
+        viewModelScope.launch {
+            profileRepository.updateProfile(profile.copy(folderId = folderId))
+        }
+    }
+
+    /** Copy of a profile (works for examples too); the copy is a normal profile. */
+    fun duplicateProfile(profile: ServerProfile) {
+        viewModelScope.launch {
+            val existing = _uiState.value.profiles.map { it.name }.toSet()
+            var name = "${profile.name} (copy)"
+            var n = 2
+            while (name in existing) { name = "${profile.name} (copy ${n++})" }
+            val now = System.currentTimeMillis()
+            saveProfileUseCase(
+                profile.copy(
+                    id = 0, name = name, isActive = false, isExample = false,
+                    lastConnectedAt = 0, createdAt = now, updatedAt = now
+                )
+            )
+        }
+    }
+
+    /** Exports the whole tree (rootFolderId == null) or one folder subtree. */
+    fun exportTreeJson(rootFolderId: Long?) {
+        viewModelScope.launch(Dispatchers.Default) {
+            val json = TreeBundle.export(
+                _uiState.value.folders, _uiState.value.profiles, rootFolderId, configExporter
+            )
+            if (json.isBlank()) {
+                _uiState.value = _uiState.value.copy(error = "Nothing to export in this folder")
+            } else {
+                _uiState.value = _uiState.value.copy(exportedJson = json)
+            }
+        }
+    }
+
+    private fun importTree(parsed: TreeBundle.Parsed, targetFolderId: Long) {
+        viewModelScope.launch {
+            try {
+                val now = System.currentTimeMillis()
+                val keyToNew = mutableMapOf<Long, Long>()
+                val pending = parsed.folders.toMutableList()
+                var guard = 0
+                while (pending.isNotEmpty() && guard++ < 10000) {
+                    val it = pending.iterator()
+                    var progressed = false
+                    while (it.hasNext()) {
+                        val f = it.next()
+                        val parentNew = when {
+                            f.parentKey == 0L -> targetFolderId
+                            keyToNew.containsKey(f.parentKey) -> keyToNew[f.parentKey]
+                            else -> null
+                        }
+                        if (parentNew != null) {
+                            val id = folderDao.insertFolder(
+                                FolderEntity(
+                                    name = f.name, parentId = parentNew, sortOrder = f.sortOrder,
+                                    subscriptionUrl = f.subscriptionUrl, createdAt = now, updatedAt = now
+                                )
+                            )
+                            keyToNew[f.key] = id
+                            it.remove()
+                            progressed = true
+                        }
+                    }
+                    if (!progressed) break
+                }
+
+                var failed = 0
+                var imported = 0
+                for (ip in parsed.profiles) {
+                    val result = configImporter.parseAndImport(ip.config, connectionManager.getDeviceId())
+                    if (result is ImportResult.Success) {
+                        val folderId = keyToNew[ip.folderKey] ?: targetFolderId
+                        for (p in result.profiles.reversed()) {
+                            saveProfileUseCase(p.copy(folderId = folderId))
+                            imported++
+                        }
+                    } else {
+                        failed++
+                    }
+                }
+                _uiState.value = _uiState.value.copy(
+                    importPreview = null,
+                    error = if (failed > 0) "$failed profile(s) in the tree bundle could not be read" else null
+                )
+                if (imported == 0 && failed == 0) {
+                    _uiState.value = _uiState.value.copy(error = "Tree bundle contained no profiles")
+                }
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(error = "Failed to import tree: ${e.message}")
+            }
+        }
     }
 
     fun showQrCode(profile: ServerProfile, hideResolvers: Boolean = false) {

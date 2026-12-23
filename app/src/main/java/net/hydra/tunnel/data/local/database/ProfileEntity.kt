@@ -337,5 +337,9 @@ data class ProfileEntity(
     val isExample: Boolean = false,
 
     @ColumnInfo(name = "trojan_allow_insecure", defaultValue = "1")
-    val trojanAllowInsecure: Boolean = true
+    val trojanAllowInsecure: Boolean = true,
+
+    // Folder in the profile tree; 0 = root level.
+    @ColumnInfo(name = "folder_id", defaultValue = "0")
+    val folderId: Long = 0
 )

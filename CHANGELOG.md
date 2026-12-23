@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## v2.7.0 (code 103) — tree view, folder bersarang, contoh terpisah, subscription
+
+- **Tree view menggantikan daftar kartu.** `presentation/main/ProfileTree.kt`:
+  folder bisa bersarang tanpa batas (`folders` table, `parent_id`), chevron
+  collapse/expand per folder, tombol **Expand all** / **Collapse all**.
+  Membuat folder/subfolder lewat tombol Folder atau menu titik tiga folder.
+- **Focus folder.** Menu folder → Focus folder: hanya subtree folder itu yang
+  ditampilkan, dengan breadcrumb "Focused: Root / A / B" dan tombol X untuk
+  keluar fokus.
+- **Contoh punya tree sendiri.** Profil `isExample` tidak lagi bercampur; ada
+  header "Examples (built-in)" yang bisa dibuka/tutup di bawah tree user.
+  Menu titik tiga tiap profil sekarang punya **Copy / duplicate** dan
+  **Move to folder** — contoh bisa disalin jadi profil biasa.
+- **Export / import tree.** `data/export/TreeBundle.kt` (format JSON
+  `HYDRA-TREE-V1`) mengekspor seluruh tree atau satu folder subtree
+  ("Export all tree" / "Export this folder") lengkap dengan folder dan profil
+  di dalamnya (memakai format profil yang sudah ada). Import mendeteksi bundle
+  itu otomatis di dialog Import yang sama: folder dibuat ulang, profil masuk ke
+  folder masing-masing.
+- **Subscription.** Tombol **Subscription** menambah folder subscription.
+  Default: `github.com/Au1rxx/free-vpn-subscriptions` (`output/v2ray-base64.txt`,
+  refresh per jam). `data/export/SubscriptionManager.kt` fetch feed (plain atau
+  base64), ambil kandidat VLESS/VMess/Trojan (Shadowsocks/Hysteria2 diabaikan),
+  probe TCP untuk memilih node aktif, satu akun per protokol. Menu folder
+  subscription: **Update subscription** (fetch ulang) dan **Rotate account**
+  (pindah ke kandidat berikutnya yang reachable dari pool tersimpan).
+- DB versi 47 (`MIGRATION_46_47`): tabel `folders` + kolom
+  `server_profiles.folder_id`.
+
 ## v2.6.17 (code 102) — dialog tidak mengulang crash lama + jurnal run aktif
 
 - Dialog crash tidak lagi menampilkan laporan basi tiap launch: setelah
