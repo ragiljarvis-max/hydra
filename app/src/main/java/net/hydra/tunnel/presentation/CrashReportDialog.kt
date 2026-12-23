@@ -76,6 +76,16 @@ object CrashBundle {
             )
             appendLine()
 
+            // The journal of the run that is alive right now. Without this the
+            // dialog only ever shows the crash that queued a report, and there is
+            // no way to see whether the app has since connected fine.
+            appendLine("---- 1b. CURRENT RUN JOURNAL ----")
+            appendLine(
+                runCatching { net.hydra.tunnel.util.RunJournal.currentJournal(context) }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: "(no journal for this process)"
+            )
+            appendLine()
+
             if (native != null) {
                 appendLine("---- 2. NATIVE CRASH (signal) ----")
                 appendLine(native)

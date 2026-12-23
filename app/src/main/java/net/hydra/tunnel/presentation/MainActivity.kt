@@ -92,11 +92,15 @@ class MainActivity : ComponentActivity() {
                 // sits in a directory most users cannot reach, and a force close
                 // goes unreported.
                 CrashReportDialog {
-                    // Close only marks the dialog as seen. The report files stay
-                    // on disk and in Download/hydra-crash/, because the user may
-                    // still need to send them after dismissing by accident.
+                    // Close only marks the dialog as seen. Reports already copied
+                    // into Download/hydra-crash/ stay there; the private "pending"
+                    // markers are cleared so the old crash is not shown again on
+                    // the next launch.
                     val prefs = getSharedPreferences("crash_dialog", MODE_PRIVATE)
                     prefs.edit().putBoolean("seen", true).apply()
+                    runCatching { net.hydra.tunnel.util.RunJournal.clearPending(this) }
+                    runCatching { net.hydra.tunnel.util.CrashHandler.clearPendingReport(this) }
+                    runCatching { net.hydra.tunnel.util.NativeCrashLogger.clearReport(this) }
                 }
             }
         }

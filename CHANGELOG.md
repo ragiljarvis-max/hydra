@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## v2.6.17 (code 102) — dialog tidak mengulang crash lama + jurnal run aktif
+
+- Dialog crash tidak lagi menampilkan laporan basi tiap launch: setelah
+  `hydra-dead-run-*.txt` berhasil dipublikasikan, antreannya dibersihkan
+  (`RunJournal.clearPending`), dan menutup dialog membersihkan marker pending
+  (`RunJournal`, `CrashHandler`, `NativeCrashLogger`); file di
+  `Download/hydra-crash/` tetap ada.
+- `CrashBundle` menyertakan `---- 1b. CURRENT RUN JOURNAL ----` (jurnal proses
+  yang sedang berjalan), jadi terlihat apakah run setelah update sudah sampai
+  `connected` atau masih `connecting`.
+
 ## v2.6.16 (code 101) — akar force close saat connect: simbol JNI hev basi
 
 Crashlog v2.6.15 akhirnya menunjukkan penyebab sebenarnya (bukan — tanda

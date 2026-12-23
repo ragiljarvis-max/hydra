@@ -127,8 +127,11 @@ object NativeCrashLogger {
         runCatching {
             val text = RunJournal.readPending(context)?.takeIf { it.isNotBlank() } ?: return@runCatching
             if (text == lastPublished(context, KEY_DEAD_RUN)) return@runCatching
-            publish(context, "hydra-dead-run-${stamp()}.txt", KEY_DEAD_RUN, text,
+            val ok = publish(context, "hydra-dead-run-${stamp()}.txt", KEY_DEAD_RUN, text,
                 "==== UNCLEAN EXIT (no handler ran) ====") { sb -> sb.append(text) }
+            // Published: drop the queue so the dialog does not keep showing an
+            // old crash on every launch. The .txt in Download stays.
+            if (ok) RunJournal.clearPending(context)
         }.onFailure { Log.w(TAG, "Could not publish dead-run report: ${it.message}") }
 
         // 3. Java uncaught exception report, in case the direct MediaStore write
@@ -151,7 +154,7 @@ object NativeCrashLogger {
         fingerprint: String,
         heading: String,
         appendReport: (StringBuilder) -> Unit
-    ) {
+    ): Boolean {
         val body = buildString {
             appendLine(heading)
             appendReport(this)
@@ -184,15 +187,16 @@ object NativeCrashLogger {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putString(key, fingerprint).apply()
             Log.i(TAG, "Report published: Download/$DOWNLOAD_DIR/$name")
-        } else {
-            // Never lose it silently: keep a copy inside the app's external dir
-            // so it can still be fetched from a file manager.
-            runCatching {
-                val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, DOWNLOAD_DIR).apply { mkdirs() }
-                File(dir, name).writeText(body)
-                Log.w(TAG, "MediaStore publish failed; kept $name in $dir")
-            }
+            return true
         }
+        // Never lose it silently: keep a copy inside the app's external dir
+        // so it can still be fetched from a file manager.
+        runCatching {
+            val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, DOWNLOAD_DIR).apply { mkdirs() }
+            File(dir, name).writeText(body)
+            Log.w(TAG, "MediaStore publish failed; kept $name in $dir")
+        }
+        return false
     }
 
     /**
