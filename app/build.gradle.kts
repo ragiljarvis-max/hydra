@@ -13,8 +13,8 @@ plugins {
 }
 
 val minSdkVersion = 24
-val appVersionName = "2.6.14"
-val appVersionCode = 99
+val appVersionName = "2.6.15"
+val appVersionCode = 100
 // Signing configuration
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()
@@ -132,8 +132,9 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+            // Only arm64-v8a is shipped: the 32-bit and x86 variants were noise.
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 

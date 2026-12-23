@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## v2.6.15 (code 100) — bukti hidup crashlog + hanya arm64-v8a
+
+Lanjutan v2.6.14: laporan masih tidak muncul sama sekali. Dua perubahan:
+
+- **Status file tiap launch**: `NativeCrashLogger.publishStatus()` menulis
+  `Download/hydra-crash/hydra-status.txt` (nama tetap, versi lama dihapus lewat
+  query MediaStore) berisi: versi, perangkat, HANDLER STATUS, jurnal run yang
+  sedang berjalan (`RunJournal.currentJournal`), dead-run yang masih antre, dan
+  session detail. Ini memisahkan dua hal yang dulu tampak sama: "tidak ada yang
+  crash" vs "jalur publikasi rusak". Kalau setelah membuka aplikasi file ini
+  ada, pipeline tulis jalan; kalau tetap tidak ada, MediaStore perangkatnya yang
+  menolak dan salinan ada di `Android/data/net.hydra.tunnel/files/hydra-crash/`.
+- **MediaStore insert pakai `IS_PENDING=1` → tulis → `IS_PENDING=0`.** Beberapa
+  ROM OEM menolak/menghilangkan insert Download yang tidak pending lebih dulu;
+  ini pola resmi Android untuk menulis file ke Downloads. Semua jalur tulis
+  (`publish`, status, `CrashHandler`) ikut berbenah.
+- **Hanya arm64-v8a**: `splits.abi` dibatasi ke `arm64-v8a`, universal APK
+  dimatikan. Varian armeabi-v7a, x86_64, dan universal dibuang dari
+  `bin/V2.6.14/`.
+
 ## v2.6.14 (code 99) — crashlog dijamin muncul untuk force close saat connect
 
 Gejala: connect → aplikasi hilang (force close), tidak ada `.txt` di

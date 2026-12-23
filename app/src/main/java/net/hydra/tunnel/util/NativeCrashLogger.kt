@@ -139,6 +139,9 @@ object NativeCrashLogger {
             publish(context, "hydra-java-crash-${stamp()}.txt", KEY_JAVA_CRASH, text,
                 "==== JAVA CRASH (uncaught exception) ====") { sb -> sb.append(text) }
         }.onFailure { Log.w(TAG, "Could not publish Java report: ${it.message}") }
+
+        // 4. Proof-of-life status file on every launch.
+        publishStatus(context)
     }
 
     private fun publish(
@@ -227,11 +230,26 @@ object NativeCrashLogger {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                     put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
                     put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/$DOWNLOAD_DIR")
+                    // IS_PENDING=1: the entry stays invisible until the bytes are
+                    // in place. Some OEM ROMs reject or drop a Download insert
+                    // that is not pending first.
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: return@runCatching false
-                resolver.openOutputStream(uri)?.use { it.write(body.toByteArray()) } != null
+                val written = runCatching {
+                    resolver.openOutputStream(uri)?.use { it.write(body.toByteArray()) } != null
+                }.getOrDefault(false)
+                runCatching {
+                    resolver.update(
+                        uri,
+                        ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                        null, null
+                    )
+                }
+                if (!written) runCatching { resolver.delete(uri, null, null) }
+                written
             }.getOrDefault(false)
             if (ok) return true
         }
@@ -248,6 +266,68 @@ object NativeCrashLogger {
             File(dir, name).writeText(body)
             true
         }.getOrDefault(false)
+    }
+
+    /** Replaces an existing file of the same name (used for the per-launch status). */
+    private fun replaceInDownloads(context: Context, name: String, body: String): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val resolver = context.contentResolver
+                val sel = "${MediaStore.MediaColumns.DISPLAY_NAME} = ?"
+                resolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, sel, arrayOf(name))
+            }
+        } else {
+            runCatching {
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    DOWNLOAD_DIR
+                )
+                File(dir, name).delete()
+            }
+        }
+        return writeToDownloads(context, name, body)
+    }
+
+    /**
+     * Writes `Download/hydra-crash/hydra-status.txt` on every launch.
+     *
+     * The crash reports above only exist when something died. If a device's
+     * MediaStore write is broken, or the app is killed so early that no handler
+     * ran, that absence is indistinguishable from "nothing crashed". This file
+     * is the proof of life for the whole pipeline: it carries the handler
+     * install status, the journal of the run that is starting, and any unclean
+     * exit that is still queued. If it exists after a launch, publishing works.
+     */
+    fun publishStatus(context: Context) {
+        runCatching {
+            val name = "hydra-status.txt"
+            val body = buildString {
+                appendLine("==== HYDRA STATUS (ditulis setiap aplikasi dibuka) ====")
+                appendLine("when     : ${stamp()}")
+                appendLine("version  : ${net.hydra.tunnel.BuildConfig.VERSION_NAME} (code ${net.hydra.tunnel.BuildConfig.VERSION_CODE})")
+                appendLine("device   : ${Build.MANUFACTURER} ${Build.MODEL}")
+                appendLine("android  : ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                appendLine("abi      : ${Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}")
+                appendLine()
+                appendLine("==== HANDLER STATUS ====")
+                append(readInstallStatus(context)?.takeIf { it.isNotBlank() } ?: "(no install status recorded)\n")
+                appendLine()
+                appendLine("==== RUN JOURNAL (proses ini) ====")
+                append(RunJournal.currentJournal(context) ?: "(journal missing — RunJournal.beginRun did not write)\n")
+                appendLine()
+                appendLine("==== QUEUED UNCLEAN EXIT ====")
+                append(RunJournal.readPending(context) ?: "(none)")
+                appendLine()
+                appendLine("==== SESSION DETAIL (credentials masked) ====")
+                append(SessionDetails.describe(context))
+            }
+            if (!replaceInDownloads(context, name, body)) {
+                val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, DOWNLOAD_DIR).apply { mkdirs() }
+                File(dir, name).writeText(body)
+                Log.w(TAG, "Status kept in $dir (MediaStore unavailable)")
+            }
+        }.onFailure { Log.w(TAG, "Could not publish status: ${it.message}") }
     }
 
     private fun lastPublished(context: Context, key: String = KEY_LAST_PUBLISHED): String? =

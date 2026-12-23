@@ -158,6 +158,11 @@ object RunJournal {
         }
     }
 
+    /** Raw journal of the current run, for the per-launch status file. */
+    fun currentJournal(context: Context): String? = runCatching {
+        runFile(context).takeIf { it.exists() }?.readText()
+    }.getOrNull()
+
     /** A dead-run report waiting to be published, if any. */
     fun readPending(context: Context): String? = runCatching {
         deadFile(context).takeIf { it.exists() && it.length() > 0 }?.readText()

@@ -109,11 +109,22 @@ object CrashHandler {
                     put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
                     put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
                     put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/$DIR_NAME")
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = app.contentResolver
                 val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: return@runCatching false
-                resolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null
+                val written = runCatching {
+                    resolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null
+                }.getOrDefault(false)
+                runCatching {
+                    resolver.update(
+                        uri,
+                        android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) },
+                        null, null
+                    )
+                }
+                written
             }.getOrDefault(false)
             if (ok) return
         }
