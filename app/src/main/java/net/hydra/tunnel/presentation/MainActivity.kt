@@ -65,6 +65,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Reaching the UI proves this run is not a startup crash, and gives the
+        // publisher a second chance in case the attachBaseContext attempt could
+        // not reach MediaStore yet.
+        runCatching {
+            net.hydra.tunnel.util.RunJournal.setState(this, "ui-visible")
+            net.hydra.tunnel.util.RunJournal.stage(this, "main-oncreate")
+        }
+        runCatching { net.hydra.tunnel.util.NativeCrashLogger.publishPendingReport(this) }
 
         handleDeepLink(intent)
         requestNotificationPermissionIfNeeded()

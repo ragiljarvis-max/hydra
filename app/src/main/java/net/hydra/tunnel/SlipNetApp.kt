@@ -29,6 +29,11 @@ class SlipNetApp : Application() {
      */
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
+        // Journal first: a process that dies before or while a crash handler is
+        // installed (native exit(), SIGKILL, Go runtime fatal) leaves nothing for
+        // those handlers to write, so the only evidence is a breadcrumb written
+        // here and checked on the next launch.
+        net.hydra.tunnel.util.RunJournal.beginRun(this)
         try {
             net.hydra.tunnel.util.CrashHandler.install(this)
         } catch (t: Throwable) {

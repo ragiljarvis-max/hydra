@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## v2.6.14 (code 99) — crashlog dijamin muncul untuk force close saat connect
+
+Gejala: connect → aplikasi hilang (force close), tidak ada `.txt` di
+`Download/hydra-crash/`, bahkan folder `crash/` tidak terbentuk. Tidak bisa
+mengandalkan adb/logcat — satu-satunya jalur bukti adalah file `.txt`.
+
+Akar masalah yang ditutup:
+
+- **Penghitung mati tanpa handler.** `CrashHandler` (Java) dan
+  `NativeCrashLogger` (sinyal) tidak pernah jalan bila proses dibunuh SIGKILL
+  (OOM killer), atau keluar lewat `exit()`/`exit_group()` dari kode native, atau
+  Go runtime fatal (`os.Exit`). Untuk kasus ini dulu **tidak ada file apa pun**.
+  Sekarang `util/RunJournal.kt` menulis jurnal breadcrumb sinkron (append +
+  fsync) ke `files/crash/run.txt` (+ salinan external) sejak baris pertama
+  `Application.attachBaseContext`, sebelum handler apa pun dipasang.
+  Stage yang dicatat: `ui-connect`, `service-connect`, `foreground-ok`,
+  `dispatch`, `session-*`, `dnstt-start`, `dnstt-socks-bridge`, `dnstt-ready`,
+  `connected`; state `connecting:*` → `connected` → `idle`.
+- **Deteksi di launch berikutnya.** `RunJournal.beginRun()` memeriksa jurnal
+  run sebelumnya: bila `STATE connecting*` tanpa `RUN-END` (mati saat connect),
+  atau proses mati sebelum UI pernah tampil (startup crash), laporan
+  `hydra-dead-run-<stamp>.txt` antre dan dipublikasikan ke
+  `Download/hydra-crash/` melalui `NativeCrashLogger.publishPendingReport()`.
+  Run yang normal (swipe-away/OS kill saat connected atau idle) tetap senyap —
+  tidak ada false positive.
+- **Publikasi tidak lagi satu jalur dan satu kesempatan.**
+  `publishPendingReport()` sekarang menerbitkan tiga sumber sekaligus: laporan
+  sinyal native, laporan dead-run, dan laporan Java (`last-crash.txt`) bila
+  penulisan langsung ke MediaStore gagal. Dipanggil di `attachBaseContext`,
+  `onCreate`, dan `MainActivity.onCreate`. Bila insert MediaStore gagal, file
+  tetap disimpan ke `Android/data/net.hydra.tunnel/files/hydra-crash/` dan
+  fallback tulis langsung ke `Download/hydra-crash/` (pra-Q / MediaStore gagal).
+- **Detail laporan**: `HANDLER STATUS` (handler native terpasang atau tidak),
+  `SESSION DETAIL` (kredensial disamarkan), `APP LOG`, dan tail file log harian.
+  Laporan dead-run juga muncul di dialog `CrashReportDialog` (bagian 3b).
+- `RunJournal` dipanggil dari `VpnConnectionManager.connect/reconnect/connectChain`,
+  `SlipNetVpnService.connect/connectChain/finishConnection/disconnect/onRevoke/onDestroy`,
+  serta `SessionDetails.record/updateStage`.
+
 ## v2.6.13 (code 98) — parser pesan DNS diport ke Goose, paritas 38/38
 
 - `goose/dnstt/message.goose`: port sisi baca `dnstt/dns/dns.go`

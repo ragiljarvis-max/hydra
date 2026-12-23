@@ -103,20 +103,30 @@ object CrashHandler {
     }
 
     private fun writeToDownloads(app: Context, name: String, text: String) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            // Pre-Q needs WRITE_EXTERNAL_STORAGE and is not worth the prompt for
-            // a crash report; the external files dir already covers those.
-            return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val ok = runCatching {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/$DIR_NAME")
+                }
+                val resolver = app.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching false
+                resolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null
+            }.getOrDefault(false)
+            if (ok) return
         }
-        val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/$DIR_NAME")
+        // Fallback for pre-Q and for a failed MediaStore insert.
+        runCatching {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+                DIR_NAME
+            )
+            if (!dir.exists() && !dir.mkdirs()) return@runCatching
+            File(dir, name).writeText(text)
         }
-        val resolver = app.contentResolver
-        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: return
-        resolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
     }
 
     /** True when a report from a previous run is waiting to be shown. */

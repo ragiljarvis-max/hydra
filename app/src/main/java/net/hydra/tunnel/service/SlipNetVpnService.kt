@@ -347,6 +347,15 @@ class SlipNetVpnService : VpnService() {
             currentProfileId = profileId
             currentProfileName = profile.name
             isUserInitiatedDisconnect = false
+            // From here until the tunnel is up the process is in the danger
+            // zone: a native abort or an exit() leaves no handler report, so the
+            // journal is what tells the next launch where it died.
+            net.hydra.tunnel.util.RunJournal.setState(this@SlipNetVpnService, "connecting:init")
+            net.hydra.tunnel.util.RunJournal.stage(
+                this@SlipNetVpnService,
+                "service-connect",
+                "tunnel=${profile.tunnelType.name} profile=${profile.name}"
+            )
 
             // Record the attempt before any native call: a SIGABRT in the Go
             // bridge wipes every in-memory field, so this file is the only
@@ -396,6 +405,7 @@ class SlipNetVpnService : VpnService() {
             // Show connecting notification
             val notification = notificationHelper.createVpnNotification(ConnectionState.Connecting)
             startForeground(NotificationHelper.VPN_NOTIFICATION_ID, notification)
+            net.hydra.tunnel.util.RunJournal.stage(this@SlipNetVpnService, "foreground-ok")
 
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
 
@@ -529,6 +539,9 @@ class SlipNetVpnService : VpnService() {
 
                 // Every tunnel type establishes the VPN first (addDisallowedApplication
                 // for socket protection), then starts its proxy.
+                net.hydra.tunnel.util.RunJournal.stage(
+                    this@SlipNetVpnService, "dispatch", "tunnel=${currentTunnelType.name}"
+                )
                 when (currentTunnelType) {
                     TunnelType.DNSTT -> connectDnstt(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
                     TunnelType.NOIZDNS -> connectDnstt(profile, dnsServer, remoteDns, remoteDnsFallback, globalResolverOverride)
@@ -546,9 +559,13 @@ class SlipNetVpnService : VpnService() {
                 // Coroutine was cancelled (user disconnected, service stopped, or new connect).
                 // Do NOT treat as an error — let the cancelling code handle cleanup.
                 Log.d(TAG, "Connection coroutine cancelled")
+                net.hydra.tunnel.util.RunJournal.stage(this@SlipNetVpnService, "connect-cancelled")
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Exception during connection", e)
+                net.hydra.tunnel.util.RunJournal.stage(
+                    this@SlipNetVpnService, "connect-exception", "${e::class.java.simpleName}: ${e.message}"
+                )
 
                 // Boot-triggered retry: network may not be ready yet after device boot.
                 // Retry with exponential backoff regardless of connectionWasSuccessful.
@@ -563,6 +580,9 @@ class SlipNetVpnService : VpnService() {
                     && autoReconnectAttempt < AUTO_RECONNECT_MAX_RETRIES) {
                     handleTunnelFailure("reconnect failed: ${e.message}")
                 } else {
+                    net.hydra.tunnel.util.RunJournal.endRun(
+                        this@SlipNetVpnService, "connect-failed: ${e.message ?: e::class.java.simpleName}"
+                    )
                     connectionManager.onVpnError(e.message ?: "Unknown error")
                     cleanupConnection()
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -574,6 +594,9 @@ class SlipNetVpnService : VpnService() {
                 // in-app trace, which is exactly what a force close looks like
                 // from the user's side, so report them and shut down cleanly.
                 Log.e(TAG, "Fatal error during connection: ${t::class.java.name}", t as? Exception)
+                net.hydra.tunnel.util.RunJournal.endRun(
+                    this@SlipNetVpnService, "connect-fatal: ${t::class.java.name}: ${t.message}"
+                )
                 connectionManager.onVpnError("Fatal error: ${t::class.java.simpleName}")
                 runCatching { cleanupConnection() }
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -587,6 +610,8 @@ class SlipNetVpnService : VpnService() {
     private fun connectChain(chainId: Long) {
         stateObserverJob?.cancel()
         stateObserverJob = null
+        net.hydra.tunnel.util.RunJournal.setState(this, "connecting:chain-service")
+        net.hydra.tunnel.util.RunJournal.stage(this, "chain-connect", "chainId=$chainId")
 
         connectJob?.cancel()
         connectJob = serviceScope.launch {
@@ -649,6 +674,7 @@ class SlipNetVpnService : VpnService() {
 
             val notification = notificationHelper.createVpnNotification(ConnectionState.Connecting)
             startForeground(NotificationHelper.VPN_NOTIFICATION_ID, notification)
+            net.hydra.tunnel.util.RunJournal.stage(this@SlipNetVpnService, "foreground-ok", "chain")
 
             val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (wakeLock == null) {
@@ -2179,6 +2205,10 @@ class SlipNetVpnService : VpnService() {
      * Finish connection setup - common to all tunnel types.
      */
     private fun finishConnection() {
+        // From here on the process is "connected"; a later kill (OS low-memory,
+        // swipe-away) is not a connect crash and must not raise a false report.
+        net.hydra.tunnel.util.RunJournal.setState(this, "connected")
+        net.hydra.tunnel.util.RunJournal.stage(this, "connected")
         // Mark connection as successful for auto-reconnect eligibility
         connectionWasSuccessful = true
         autoReconnectAttempt = 0
@@ -3561,6 +3591,7 @@ class SlipNetVpnService : VpnService() {
 
         disconnectJob = serviceScope.launch {
             Log.i(TAG, "Disconnecting VPN")
+            net.hydra.tunnel.util.RunJournal.endRun(this@SlipNetVpnService, "user-disconnect")
             // Clear saved state so we don't auto-reconnect on restart
             clearConnectionState()
             cleanupConnection()
@@ -3951,6 +3982,7 @@ class SlipNetVpnService : VpnService() {
         stateObserverJob = null
         disconnectJob = serviceScope.launch {
             Log.i(TAG, "Disconnecting VPN (revoked)")
+            net.hydra.tunnel.util.RunJournal.endRun(this@SlipNetVpnService, "vpn-revoked")
             clearConnectionState()
             cleanupConnection()
             connectionManager.onVpnDisconnected()
@@ -4010,6 +4042,7 @@ class SlipNetVpnService : VpnService() {
         }
 
         serviceScope.cancel()
+        net.hydra.tunnel.util.RunJournal.endRun(this, "service-destroy")
         super.onDestroy()
     }
 

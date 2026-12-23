@@ -33,6 +33,8 @@ object NativeCrashLogger {
 
     private const val PREFS = "native_crash_publish"
     private const val KEY_LAST_PUBLISHED = "last_published"
+    private const val KEY_DEAD_RUN = "last_published_dead_run"
+    private const val KEY_JAVA_CRASH = "last_published_java_crash"
 
     @Volatile private var loaded = false
 
@@ -113,32 +115,81 @@ object NativeCrashLogger {
      * "the crashlog never appeared".
      */
     fun publishPendingReport(context: Context) {
-        val text = readAnyReport(context)?.takeIf { it.isNotBlank() } ?: return
-        if (text == lastPublished(context)) return
+        // 1. Native signal report (SIGSEGV/SIGABRT/SIGBUS/...)
         runCatching {
-            val name = "hydra-native-crash-${stamp()}.txt"
-            val body = buildString {
-                appendLine(text)
-                appendLine()
-                appendLine("==== CONTEXT ====")
-                appendLine("version : ${net.hydra.tunnel.BuildConfig.VERSION_NAME} (code ${net.hydra.tunnel.BuildConfig.VERSION_CODE})")
-                appendLine("device  : ${Build.MANUFACTURER} ${Build.MODEL}")
-                appendLine("android : ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-                appendLine("abi     : ${Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}")
-                appendLine()
-                appendLine("==== SESSION DETAIL (credentials masked) ====")
-                append(SessionDetails.describe(context))
-                appendLine()
-                appendLine("==== APP LOG ====")
-                val lines = AppLog.snapshot()
-                if (lines.isEmpty()) appendLine("(empty)") else lines.forEach { appendLine(it.raw) }
-            }
-            if (writeToDownloads(context, name, body)) {
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit().putString(KEY_LAST_PUBLISHED, text).apply()
-                Log.i(TAG, "Native crash report published to Download/$DOWNLOAD_DIR/$name")
-            }
+            val text = readAnyReport(context)?.takeIf { it.isNotBlank() } ?: return@runCatching
+            if (text == lastPublished(context)) return@runCatching
+            publish(context, "hydra-native-crash-${stamp()}.txt", KEY_LAST_PUBLISHED, text,
+                "==== NATIVE CRASH (signal) ====") { sb -> sb.append(text) }
         }.onFailure { Log.w(TAG, "Could not publish native report: ${it.message}") }
+
+        // 2. Unclean-exit journal (kills that never reached any handler)
+        runCatching {
+            val text = RunJournal.readPending(context)?.takeIf { it.isNotBlank() } ?: return@runCatching
+            if (text == lastPublished(context, KEY_DEAD_RUN)) return@runCatching
+            publish(context, "hydra-dead-run-${stamp()}.txt", KEY_DEAD_RUN, text,
+                "==== UNCLEAN EXIT (no handler ran) ====") { sb -> sb.append(text) }
+        }.onFailure { Log.w(TAG, "Could not publish dead-run report: ${it.message}") }
+
+        // 3. Java uncaught exception report, in case the direct MediaStore write
+        //    from the dying process failed
+        runCatching {
+            val text = CrashHandler.readPendingReport(context)?.takeIf { it.isNotBlank() } ?: return@runCatching
+            if (text == lastPublished(context, KEY_JAVA_CRASH)) return@runCatching
+            publish(context, "hydra-java-crash-${stamp()}.txt", KEY_JAVA_CRASH, text,
+                "==== JAVA CRASH (uncaught exception) ====") { sb -> sb.append(text) }
+        }.onFailure { Log.w(TAG, "Could not publish Java report: ${it.message}") }
+    }
+
+    private fun publish(
+        context: Context,
+        name: String,
+        key: String,
+        fingerprint: String,
+        heading: String,
+        appendReport: (StringBuilder) -> Unit
+    ) {
+        val body = buildString {
+            appendLine(heading)
+            appendReport(this)
+            appendLine()
+            appendLine("==== CONTEXT ====")
+            appendLine("published: ${stamp()}")
+            appendLine("version  : ${net.hydra.tunnel.BuildConfig.VERSION_NAME} (code ${net.hydra.tunnel.BuildConfig.VERSION_CODE})")
+            appendLine("device   : ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("android  : ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("abi      : ${Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}")
+            appendLine()
+            appendLine("==== HANDLER STATUS ====")
+            append(readInstallStatus(context)?.takeIf { it.isNotBlank() } ?: "(no install status recorded)\n")
+            appendLine()
+            appendLine("==== SESSION DETAIL (credentials masked) ====")
+            append(SessionDetails.describe(context))
+            appendLine()
+            appendLine("==== APP LOG ====")
+            val lines = AppLog.snapshot()
+            if (lines.isEmpty()) appendLine("(buffer empty — process died, see journal above)")
+            else lines.forEach { appendLine(it.raw) }
+            val tail = runCatching { AppLog.fileTail() }.getOrDefault("")
+            if (tail.isNotBlank()) {
+                appendLine()
+                appendLine("==== LOG FILE TAIL ====")
+                appendLine(tail)
+            }
+        }
+        if (writeToDownloads(context, name, body)) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(key, fingerprint).apply()
+            Log.i(TAG, "Report published: Download/$DOWNLOAD_DIR/$name")
+        } else {
+            // Never lose it silently: keep a copy inside the app's external dir
+            // so it can still be fetched from a file manager.
+            runCatching {
+                val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, DOWNLOAD_DIR).apply { mkdirs() }
+                File(dir, name).writeText(body)
+                Log.w(TAG, "MediaStore publish failed; kept $name in $dir")
+            }
+        }
     }
 
     /**
@@ -170,21 +221,37 @@ object NativeCrashLogger {
     }.getOrNull()
 
     private fun writeToDownloads(context: Context, name: String, body: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/$DOWNLOAD_DIR")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val ok = runCatching {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/$DOWNLOAD_DIR")
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching false
+                resolver.openOutputStream(uri)?.use { it.write(body.toByteArray()) } != null
+            }.getOrDefault(false)
+            if (ok) return true
         }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+        // Fallback: write the file directly. Works on API < 29 when external
+        // storage permission is held, and covers a MediaStore insert that failed
+        // for any reason instead of dropping the report silently.
         return runCatching {
-            resolver.openOutputStream(uri)?.use { it.write(body.toByteArray()) } != null
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                DOWNLOAD_DIR
+            )
+            if (!dir.exists() && !dir.mkdirs()) return@runCatching false
+            File(dir, name).writeText(body)
+            true
         }.getOrDefault(false)
     }
 
-    private fun lastPublished(context: Context): String? =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LAST_PUBLISHED, null)
+    private fun lastPublished(context: Context, key: String = KEY_LAST_PUBLISHED): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)
 
     private fun stamp(): String =
         SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())

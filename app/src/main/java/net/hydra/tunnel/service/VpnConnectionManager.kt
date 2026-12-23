@@ -89,6 +89,12 @@ class VpnConnectionManager @Inject constructor(
         pendingProfile = profile
         _connectionState.value = ConnectionState.Connecting
         _dnsWarning.value = null
+        // Written before the service is even asked to start: if the process dies
+        // anywhere from here to a live tunnel, the next launch sees it.
+        runCatching {
+            net.hydra.tunnel.util.RunJournal.setState(context, "connecting:ui")
+            net.hydra.tunnel.util.RunJournal.stage(context, "ui-connect", "tunnel=${profile.tunnelType.name} profile=${profile.name}")
+        }
 
         // Set active profile immediately so it shows on the main screen
         scope.launch {
@@ -116,6 +122,10 @@ class VpnConnectionManager @Inject constructor(
         pendingProfile = profile
         _connectionState.value = ConnectionState.Connecting
         _dnsWarning.value = null
+        runCatching {
+            net.hydra.tunnel.util.RunJournal.setState(context, "connecting:reconnect")
+            net.hydra.tunnel.util.RunJournal.stage(context, "ui-reconnect", "tunnel=${profile.tunnelType.name}")
+        }
 
         scope.launch {
             profileRepository.setActiveProfile(profile.id)
@@ -140,6 +150,10 @@ class VpnConnectionManager @Inject constructor(
         pendingChain = chain
         _connectionState.value = ConnectionState.Connecting
         _dnsWarning.value = null
+        runCatching {
+            net.hydra.tunnel.util.RunJournal.setState(context, "connecting:chain")
+            net.hydra.tunnel.util.RunJournal.stage(context, "ui-connect-chain", "layers=${chain.profileIds.size}")
+        }
 
         val intent = Intent(context, SlipNetVpnService::class.java).apply {
             action = SlipNetVpnService.ACTION_CONNECT

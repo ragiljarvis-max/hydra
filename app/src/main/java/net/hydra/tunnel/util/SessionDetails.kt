@@ -77,6 +77,7 @@ object SessionDetails {
 
     /** Called before every connect attempt; cheap, and survives a native abort. */
     fun record(context: Context, snapshot: Snapshot) {
+        RunJournal.stage(context, "session-${snapshot.stage}", "tunnel=${snapshot.tunnelType} profile=${snapshot.profileName}")
         runCatching {
             val f = File(File(context.filesDir, "crash"), FILE_NAME)
             f.parentFile?.mkdirs()
@@ -85,6 +86,9 @@ object SessionDetails {
     }
 
     fun updateStage(context: Context, stage: String) {
+        // Mirror into the journal: the session file is rewritten in place, the
+        // journal is append-only so the exact order of stages survives a kill.
+        RunJournal.stage(context, stage)
         runCatching {
             val f = File(File(context.filesDir, "crash"), FILE_NAME)
             if (!f.exists()) return@runCatching

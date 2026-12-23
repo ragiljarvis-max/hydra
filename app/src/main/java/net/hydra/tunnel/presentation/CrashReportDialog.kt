@@ -52,7 +52,8 @@ object CrashBundle {
     fun build(context: android.content.Context): String? {
         val javaCrash = runCatching { CrashHandler.readPendingReport(context) }.getOrNull()?.takeIf { it.isNotBlank() }
         val native = runCatching { NativeCrashLogger.readAnyReport(context) }.getOrNull()?.takeIf { it.isNotBlank() }
-        val hasAny = javaCrash != null || native != null
+        val unclean = runCatching { net.hydra.tunnel.util.RunJournal.readPending(context) }.getOrNull()?.takeIf { it.isNotBlank() }
+        val hasAny = javaCrash != null || native != null || unclean != null
         if (!hasAny) return null
 
         return buildString {
@@ -84,6 +85,12 @@ object CrashBundle {
             if (javaCrash != null) {
                 appendLine("---- 3. JAVA CRASH (exception) ----")
                 appendLine(javaCrash)
+                appendLine()
+            }
+
+            if (unclean != null) {
+                appendLine("---- 3b. UNCLEAN EXIT (handler never ran) ----")
+                appendLine(unclean)
                 appendLine()
             }
 
